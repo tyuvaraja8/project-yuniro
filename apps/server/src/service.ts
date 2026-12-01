@@ -111,15 +111,21 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
 
 export function createAnalysisService(deps: ServiceDeps): AnalysisService {
   const { storage, checker } = deps;
-  const brands: Record<string, BrandConfig> =
-    deps.brands ?? (deps.brand ? { [deps.brand.brand]: deps.brand } : {});
-  const defaultBrandId = deps.defaultBrand ?? Object.keys(brands)[0];
-  if (defaultBrandId === undefined || brands[defaultBrandId] === undefined) {
+  // a Map, so an id such as "constructor" or "__proto__" is just an unknown name, never a built-in
+  const brands = new Map<string, BrandConfig>(
+    Object.entries(deps.brands ?? (deps.brand ? { [deps.brand.brand]: deps.brand } : {})),
+  );
+  const defaultBrandId = deps.defaultBrand ?? [...brands.keys()][0];
+  if (defaultBrandId === undefined || !brands.has(defaultBrandId)) {
     throw new Error("The analysis service needs at least one brand, and the default must exist.");
   }
   /** The ruleset an analysis was started with (sessions from before brands carry none). */
-  const brandOf = (s: Session): BrandConfig =>
-    brands[s.input.brand ?? defaultBrandId] ?? (brands[defaultBrandId] as BrandConfig);
+  const brandOf = (s: Session): BrandConfig => {
+    const found = brands.get(s.input.brand ?? defaultBrandId);
+    // never judge an analysis under a different ruleset than the one it was started with
+    if (!found) throw new Error("This analysis used a brand ruleset that is no longer available.");
+    return found;
+  };
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? ((): string => randomBytes(16).toString("hex"));
   const log = deps.log ?? ((): void => undefined);
@@ -370,7 +376,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
   return {
     async create(request) {
       const brandId = request.brand ?? defaultBrandId;
-      if (brands[brandId] === undefined) {
+      if (!brands.has(brandId)) {
         throw new ServiceError(400, { error: "invalid_input", fields: ["brand"] });
       }
       const id = newId();
@@ -516,8 +522,6 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     health: () => ({ version: VERSION, linkCheckMode: checker.mode, storageMode: storage.mode }),
 
     listBrands: () =>
-      Object.keys(brands)
-        .sort()
-        .map((id) => ({ id, isDefault: id === defaultBrandId })),
+      [...brands.keys()].sort().map((id) => ({ id, isDefault: id === defaultBrandId })),
   };
 }

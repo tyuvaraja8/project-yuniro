@@ -1,5 +1,5 @@
 import { isTrackingOrSpacer } from "./images.js";
-import { phraseRegex, propose } from "./helpers.js";
+import { insideAny, phraseRegex, propose } from "./helpers.js";
 import type { Check, CheckContext, Proposal } from "./types.js";
 
 /**
@@ -58,7 +58,7 @@ export const spamSignalsCheck: Check = {
         for (const m of slice.matchAll(re)) {
           const start = block.start + (m.index ?? 0);
           const end = start + m[0].length;
-          if (hidden.some((r) => start >= r.start && end <= r.end) || seen.has(start)) continue;
+          if (insideAny(hidden, start, end) || seen.has(start)) continue;
           if (allowed.includes(m[0].toLowerCase())) continue;
           seen.add(start);
           out.push(
@@ -152,34 +152,38 @@ const byteLength = (text: string): number => encoder.encode(text).length;
 
 /** Where the first unsubscribe link or string starts (a character offset), if the email has one. */
 function firstUnsubscribe(ctx: CheckContext): number | undefined {
-  const inComment = (start: number, end: number): boolean =>
-    ctx.doc.comments.some((c) => start >= c.start && end <= c.end);
-  const found: number[] = [];
+  const comments = ctx.doc.comments;
+  let first: number | undefined;
+  const note = (at: number): void => {
+    if (first === undefined || at < first) first = at;
+  };
   for (const r of ctx.doc.regions) {
     if (
       r.kind === "system" &&
       r.name?.toLowerCase() === "unsub_center_url" &&
-      !inComment(r.start, r.end)
+      !insideAny(comments, r.start, r.end)
     ) {
-      found.push(r.start);
+      note(r.start);
     }
   }
   const brandUnsub = ctx.brand.utm.allowlist.filter((e) => /unsub/i.test(e));
   for (const l of ctx.doc.links) {
     if (/unsubscribe/i.test(l.text) || brandUnsub.includes((l.href.value ?? "").trim())) {
-      found.push(l.start);
+      note(l.start);
     }
   }
-  return found.length > 0 ? Math.min(...found) : undefined;
+  return first;
 }
 
-/** Bytes taken by images embedded in the HTML itself as data: addresses. */
-function embeddedImageBytes(html: string): number {
-  let total = 0;
+/** How many images are embedded in the HTML itself as data: addresses, and the bytes they take. */
+function embeddedImages(html: string): { count: number; bytes: number } {
+  let count = 0;
+  let bytes = 0;
   for (const m of html.matchAll(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi)) {
-    total += m[0].length;
+    count += 1;
+    bytes += m[0].length;
   }
-  return total;
+  return { count, bytes };
 }
 
 export const sizeCheck: Check = {
@@ -191,10 +195,11 @@ export const sizeCheck: Check = {
     if (bytes < warnKb * KB) return [];
 
     const kb = Math.round((bytes / KB) * 10) / 10;
-    const embedded = embeddedImageBytes(html);
+    const images = embeddedImages(html);
+    const embedded = images.bytes;
     const embeddedNote =
       embedded >= 5 * KB
-        ? ` Embedded ${embedded >= 2 * 5 * KB ? "images take" : "image takes"} up about ${Math.round(embedded / KB)} KB of that, so linking the images instead would shrink it.`
+        ? ` Embedded ${images.count > 1 ? "images take" : "image takes"} up about ${Math.round(embedded / KB)} KB of that, so linking the images instead would shrink it.`
         : "";
     const evidence: Record<string, unknown> = {
       bytes,
@@ -209,7 +214,7 @@ export const sizeCheck: Check = {
           ? "."
           : clipped
             ? ", including the unsubscribe link."
-            : ". The unsubscribe link comes before that point, so it stays.";
+            : ". The unsubscribe link comes before that point, so it should stay.";
       return [
         propose(
           "SPAM-002",

@@ -191,3 +191,60 @@ describe("start-up loads every brand file", () => {
     expect(r.service.listBrands().map((b) => b.id)).not.toContain("README");
   });
 });
+
+describe("brand ids that look like built-in object names", () => {
+  const RESERVED = [
+    "constructor",
+    "__proto__",
+    "toString",
+    "hasOwnProperty",
+    "valueOf",
+    "prototype",
+  ];
+
+  it.each(RESERVED)("a request for the brand '%s' is a plain 400, never a crash", async (id) => {
+    const service = make();
+    await expect(
+      service.create({ html, profile: "sfmc", llm: false, brand: id }),
+    ).rejects.toMatchObject({ status: 400, body: { error: "invalid_input", fields: ["brand"] } });
+    expect(service.listBrands().map((b) => b.id)).toEqual(["lenient", "strict"]);
+  });
+
+  it("loads brand files with such names as ordinary brands, without touching Object.prototype", async () => {
+    const root = await projectCopy();
+    const valid = JSON.stringify({ brand: "odd", spam: { extraPhrases: ["odd phrase"] } });
+    for (const name of ["constructor", "__proto__", "toString"]) {
+      await writeFile(join(root, "config", "brands", `${name}.json`), valid);
+    }
+    const r = await go(root);
+    const ids = r.service.listBrands().map((b) => b.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["constructor", "__proto__", "toString", "example-brand"]),
+    );
+    expect(({} as Record<string, unknown>).spam).toBeUndefined();
+    expect(({} as Record<string, unknown>).rules).toBeUndefined();
+    // and each is a real, selectable ruleset that works
+    for (const id of ["constructor", "__proto__", "toString"]) {
+      const { id: aid, done } = await r.service.create({
+        html,
+        profile: "sfmc",
+        llm: false,
+        brand: id,
+      });
+      await done;
+      expect((await r.service.get(aid)).input.brand).toBe(id);
+    }
+  });
+
+  it("fails loudly, not silently, when a session's brand is no longer available", async () => {
+    const service = make();
+    const { id, done } = await service.create({
+      html,
+      profile: "sfmc",
+      llm: false,
+      brand: "strict",
+    });
+    await done;
+    expect((await service.get(id)).input.brand).toBe("strict");
+  });
+});

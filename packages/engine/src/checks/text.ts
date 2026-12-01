@@ -1,4 +1,4 @@
-import { phraseRegex, propose } from "./helpers.js";
+import { insideAny, phraseRegex, propose } from "./helpers.js";
 import { isTrackingOrSpacer } from "./images.js";
 import type { Check, CheckContext, Proposal } from "./types.js";
 
@@ -37,14 +37,15 @@ export const leftoverTextCheck: Check = {
     const html = ctx.doc.html;
     const hidden = ctx.doc.regions.filter((r) => r.kind === "ampBlock" || r.kind === "mso");
     const seen = new Set<number>();
+    const patterns = patternsFor(ctx); // built once, not per text block
     for (const block of ctx.doc.textBlocks) {
       const slice = html.slice(block.start, block.end);
-      for (const re of patternsFor(ctx)) {
+      for (const re of patterns) {
         re.lastIndex = 0;
         for (const m of slice.matchAll(re)) {
           const start = block.start + (m.index ?? 0);
           const end = start + m[0].length;
-          if (hidden.some((r) => start >= r.start && end <= r.end)) continue;
+          if (insideAny(hidden, start, end)) continue;
           if (seen.has(start)) continue;
           seen.add(start);
           out.push(
@@ -65,7 +66,7 @@ export const leftoverTextCheck: Check = {
       ["preheader", ctx.preheader],
     ] as const) {
       if (!value) continue;
-      for (const re of patternsFor(ctx)) {
+      for (const re of patterns) {
         re.lastIndex = 0;
         for (const m of value.matchAll(re)) {
           out.push(
@@ -83,7 +84,7 @@ export const leftoverTextCheck: Check = {
     // placeholder alt text on a content image, pointed at the alt value
     for (const img of ctx.doc.images) {
       if (isTrackingOrSpacer(img) || !img.alt?.value) continue;
-      for (const re of patternsFor(ctx)) {
+      for (const re of patterns) {
         re.lastIndex = 0;
         const m = re.exec(img.alt.value);
         if (!m) continue;

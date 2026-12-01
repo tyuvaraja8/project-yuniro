@@ -49,10 +49,35 @@ export function propose(
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A case-insensitive, global regex for a literal phrase from a brand file (never a pattern). */
+/**
+ * A case-insensitive, global regex for a literal phrase from a brand file (never a pattern). It
+ * matches whole words in any script; an empty phrase matches nothing.
+ */
 export function phraseRegex(phrase: string): RegExp {
   const p = phrase.trim();
-  const left = /^\w/.test(p) ? "\\b" : "";
-  const right = /\w$/.test(p) ? "\\b" : "";
-  return new RegExp(`${left}${escapeRegExp(p)}${right}`, "gi");
+  if (p === "") return /(?!)/g;
+  const word = /[\p{L}\p{N}_]/u;
+  const left = word.test(p[0] as string) ? "(?<![\\p{L}\\p{N}_])" : "";
+  const right = word.test(p[p.length - 1] as string) ? "(?![\\p{L}\\p{N}_])" : "";
+  return new RegExp(`${left}${escapeRegExp(p)}${right}`, "giu");
+}
+
+/**
+ * Whether [start, end) lies inside one of `sorted` (regions in order that never overlap), found by
+ * a search instead of a scan, so it stays fast with tens of thousands of regions.
+ */
+export function insideAny(
+  sorted: ReadonlyArray<{ start: number; end: number }>,
+  start: number,
+  end: number,
+): boolean {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((sorted[mid] as { end: number }).end > start) hi = mid;
+    else lo = mid + 1;
+  }
+  const r = sorted[lo];
+  return r !== undefined && start >= r.start && end <= r.end;
 }

@@ -19,7 +19,7 @@ export interface ProtectedRegion {
 export const MASK_CHAR = "_";
 
 const MSO_OPEN = /<!--\[if\b[^\]]*\]>/gi;
-const MSO_CLOSE = /<!\[endif\]-->/i;
+const MSO_CLOSE = /<!\[endif\]-->/gi;
 const REVEALED_OPENER_TAIL = "<!-->";
 const REVEALED_CLOSER = "<!--<![endif]-->";
 const TOKEN = /%%([A-Za-z_][A-Za-z0-9_]*)%%/y;
@@ -43,7 +43,16 @@ function unclosedEnd(html: string, from: number): number {
  * `=` of a following token (`?k=%%_subscriberkey%%`) is not a closer: otherwise one unclosed
  * `%%=` would swallow the rest of the email (and with it the unsubscribe link).
  */
-function findCloser(html: string, closer: string, from: number, isBlock: boolean): number {
+function findCloser(
+  html: string,
+  closer: string,
+  from: number,
+  isBlock: boolean,
+  exhausted: Map<string, number>,
+): number {
+  // once a search from some point found no closer, a search from any later point cannot either
+  const dead = exhausted.get(closer);
+  if (dead !== undefined && from >= dead) return -1;
   let at = html.indexOf(closer, from);
   while (
     !isBlock &&
@@ -53,12 +62,14 @@ function findCloser(html: string, closer: string, from: number, isBlock: boolean
   ) {
     at = html.indexOf(closer, at + 1);
   }
+  if (at === -1) exhausted.set(closer, Math.min(from, exhausted.get(closer) ?? from));
   return at;
 }
 
 function findMsoRegions(html: string): ProtectedRegion[] {
   const out: ProtectedRegion[] = [];
   MSO_OPEN.lastIndex = 0;
+  let noCloseFrom = Infinity; // an opener from here on has no closer after it
   let m: RegExpExecArray | null;
   while ((m = MSO_OPEN.exec(html)) !== null) {
     const start = m.index;
@@ -69,9 +80,14 @@ function findMsoRegions(html: string): ProtectedRegion[] {
       MSO_OPEN.lastIndex = afterOpen + REVEALED_OPENER_TAIL.length;
       continue;
     }
-    const close = MSO_CLOSE.exec(html.slice(afterOpen));
-    if (close === null) continue; // unclosed comment: not a region, left to the HTML parser
-    const end = afterOpen + close.index + close[0].length;
+    if (afterOpen >= noCloseFrom) continue;
+    MSO_CLOSE.lastIndex = afterOpen;
+    const close = MSO_CLOSE.exec(html);
+    if (close === null) {
+      noCloseFrom = afterOpen;
+      continue; // unclosed comment: not a region, left to the HTML parser
+    }
+    const end = close.index + close[0].length;
     out.push({ kind: "mso", start, end, closed: true });
     MSO_OPEN.lastIndex = end;
   }
@@ -88,8 +104,14 @@ export function findProtectedRegions(html: string, profile: PlatformProfile): Pr
   const regions: ProtectedRegion[] = findMsoRegions(html).sort((a, b) => a.start - b.start);
   const mso = regions.slice();
 
-  const insideMso = (i: number): ProtectedRegion | undefined =>
-    mso.find((r) => i >= r.start && i < r.end);
+  // positions only move forward, so the search for the Outlook region around one never restarts
+  let msoAt = 0;
+  const insideMso = (i: number): ProtectedRegion | undefined => {
+    while (msoAt < mso.length && (mso[msoAt] as ProtectedRegion).end <= i) msoAt++;
+    const r = mso[msoAt];
+    return r !== undefined && i >= r.start && i < r.end ? r : undefined;
+  };
+  const exhausted = new Map<string, number>();
 
   let i = html.indexOf("%%");
   while (i !== -1) {
@@ -101,7 +123,7 @@ export function findProtectedRegions(html: string, profile: PlatformProfile): Pr
     if (html.startsWith("%%[", i) || html.startsWith("%%=", i)) {
       const isBlock = html[i + 2] === "[";
       const closer = isBlock ? "]%%" : "=%%";
-      const at = findCloser(html, closer, i + 3, isBlock);
+      const at = findCloser(html, closer, i + 3, isBlock, exhausted);
       const closed = at !== -1;
       const end = closed ? at + closer.length : unclosedEnd(html, i);
       regions.push({ kind: isBlock ? "ampBlock" : "inlineAmp", start: i, end, closed });

@@ -1,3 +1,4 @@
+import { LOCKED_RULES } from "../config/brand.js";
 import { violatesProtection } from "../patch/engine.js";
 import type { Finding, Patch, Span } from "../schema/index.js";
 import { RULE_CATALOG } from "./catalog.js";
@@ -71,11 +72,14 @@ export function runChecks(
 
   // brand rule controls: a disabled rule is silent; a lowered rule keeps its finding at the lower
   // severity (it never goes up, and a proposal already below the target keeps its own severity)
-  const disabled = new Set(ctx.brand.rules.disabled);
+  // (the schema refuses these too; ignoring them here keeps the lock for any caller)
+  const disabled = new Set(ctx.brand.rules.disabled.filter((id) => !LOCKED_RULES.includes(id)));
 
   for (const { p } of ordered) {
     if (disabled.has(p.ruleId)) continue;
-    const target = ctx.brand.rules.downgrade[p.ruleId];
+    const target = LOCKED_RULES.includes(p.ruleId)
+      ? undefined
+      : ctx.brand.rules.downgrade[p.ruleId];
     const severity =
       target !== undefined && SEVERITY_RANK[target] < SEVERITY_RANK[p.severity]
         ? target

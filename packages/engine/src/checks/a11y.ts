@@ -107,15 +107,22 @@ export const layoutTableCheck: Check = {
   name: "a11y-layout-tables",
   run(ctx) {
     const out: Proposal[] = [];
+    // where every <th> starts, in order, so each table is answered by a search and not a scan
+    const headerStarts = ctx.doc.tags.filter((x) => x.name === "th").map((x) => x.start);
+    const anyHeaderIn = (from: number, to: number | undefined): boolean => {
+      let lo = 0;
+      let hi = headerStarts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((headerStarts[mid] as number) >= from) hi = mid;
+        else lo = mid + 1;
+      }
+      const first = headerStarts[lo];
+      return first !== undefined && (to === undefined || first < to);
+    };
     for (const t of ctx.doc.tables) {
       if (getAttr(t, "role")) continue;
-      const hasHeaders = ctx.doc.tags.some(
-        (x) =>
-          x.name === "th" &&
-          x.start >= t.end &&
-          (t.closeStart === undefined || x.start < t.closeStart),
-      );
-      if (hasHeaders) continue;
+      if (anyHeaderIn(t.end, t.closeStart)) continue;
       out.push(
         propose(
           "A11Y-004",
@@ -189,6 +196,7 @@ function explicitBackground(tag: Tag, style: Map<string, string>): Bg {
   const image = style.get("background-image");
   const attr = getAttr(tag, "bgcolor")?.value ?? undefined;
   if (image && !/^none$/i.test(image)) return { kind: "unknown" };
+  if (getAttr(tag, "background")?.value) return { kind: "unknown" }; // <td background="..."> is an image
   if ([bgColor, shorthand].some((v) => v !== undefined && /url\(|gradient\(/i.test(v))) {
     return { kind: "unknown" };
   }

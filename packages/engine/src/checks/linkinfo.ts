@@ -89,7 +89,21 @@ function classify(ctx: CheckContext, trimmed: string, regions: ProtectedRegion[]
   return "other";
 }
 
+const linkInfoCache = new WeakMap<CheckContext, LinkInfo[]>();
+
+/**
+ * Everything the link and UTM rules need to know about each link, worked out once per run (a dozen
+ * rules ask for it, and an email can hold tens of thousands of links).
+ */
 export function linkInfos(ctx: CheckContext): LinkInfo[] {
+  const known = linkInfoCache.get(ctx);
+  if (known) return known;
+  const infos = computeLinkInfos(ctx);
+  linkInfoCache.set(ctx, infos);
+  return infos;
+}
+
+function computeLinkInfos(ctx: CheckContext): LinkInfo[] {
   const html = ctx.doc.html;
   return ctx.doc.links.map((link): LinkInfo => {
     const raw = link.href.value ?? "";

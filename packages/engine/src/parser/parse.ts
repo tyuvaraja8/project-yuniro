@@ -232,12 +232,27 @@ export function parse(html: string, profile: PlatformProfile): ParsedDocument {
   parser.write(masked);
   parser.end();
 
+  /** The first index whose item satisfies `ok`, for a list where `ok` turns true and stays true. */
+  const firstWhere = <T>(items: readonly T[], ok: (item: T) => boolean): number => {
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ok(items[mid] as T)) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  };
+
   const hiddenKinds = new Set(["ampBlock", "mso"]);
   const visibleText = (start: number, end: number): string => {
     let out = "";
     let at = start;
-    for (const r of regions) {
-      if (r.end <= start || r.start >= end) continue;
+    // regions are in order and never overlap: start at the first that ends after `start`
+    for (let i = firstWhere(regions, (r) => r.end > start); i < regions.length; i++) {
+      const r = regions[i] as ProtectedRegion;
+      if (r.start >= end) break;
+      if (r.end <= start) continue;
       if (!hiddenKinds.has(r.kind)) continue;
       out += html.slice(at, Math.max(at, r.start));
       at = Math.max(at, Math.min(r.end, end));
@@ -245,13 +260,16 @@ export function parse(html: string, profile: PlatformProfile): ParsedDocument {
     return out + html.slice(at, end);
   };
 
-  const textIn = (content: Span): string =>
-    collapse(
-      runs
-        .filter((r) => r.start >= content.start && r.end <= content.end)
-        .map((r) => visibleText(r.start, r.end))
-        .join(""),
-    );
+  const textIn = (content: Span): string => {
+    // text runs are in order and never overlap: take the ones inside the content
+    const parts: string[] = [];
+    for (let i = firstWhere(runs, (r) => r.start >= content.start); i < runs.length; i++) {
+      const r = runs[i] as { start: number; end: number };
+      if (r.start >= content.end) break;
+      if (r.end <= content.end) parts.push(visibleText(r.start, r.end));
+    }
+    return collapse(parts.join(""));
+  };
 
   const contentOf = (t: Tag): Span | null =>
     t.closeStart !== undefined ? { start: t.end, end: t.closeStart } : null;

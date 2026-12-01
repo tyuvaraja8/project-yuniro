@@ -84,7 +84,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
   if (!modelsParsed.success) throw explain("config/models.json", modelsParsed.error);
 
   // every brand file in config/brands is a selectable ruleset; its id is the file name
-  const brands: Record<string, BrandConfig> = {};
+  const brands = new Map<string, BrandConfig>();
   const brandDir = join(configDir, "brands");
   let brandFiles: string[];
   try {
@@ -102,9 +102,9 @@ export async function startServer(options: StartOptions): Promise<Running> {
       await readJson(join(brandDir, file), `brand file ${file}`),
     );
     if (!parsed.success) throw explain(`brand file ${file}`, parsed.error);
-    brands[id] = parsed.data;
+    brands.set(id, parsed.data);
   }
-  if (brands[config.brand] === undefined) {
+  if (!brands.has(config.brand)) {
     throw new Error(
       `The default brand "${config.brand}" has no file in config/brands (it needs ${config.brand}.json).`,
     );
@@ -130,7 +130,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
   const service = createAnalysisService({
     storage,
     checker,
-    brands,
+    brands: Object.fromEntries(brands),
     defaultBrand: config.brand,
     log,
   });

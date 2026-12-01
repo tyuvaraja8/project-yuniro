@@ -3,7 +3,7 @@ import { collectLinkRequests } from "./checks/linkrequests.js";
 import type { CheckContext } from "./checks/types.js";
 import { linkInfos } from "./checks/linkinfo.js";
 import { runChecks, type RunOptions } from "./checks/run.js";
-import { defaultBrand, type BrandConfig } from "./config/brand.js";
+import { defaultBrand, LOCKED_RULES, type BrandConfig } from "./config/brand.js";
 import { parse, type ParseIssue } from "./parser/parse.js";
 import { createPatchState, currentToOriginal, type PatchState } from "./patch/engine.js";
 import { sfmcProfile } from "./profiles/sfmc.js";
@@ -169,7 +169,7 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   if (blank(input.preheader)) notProvided.push("preheader");
   const computed = computeVerdict(findings, overrides, {
     notProvided,
-    disabledRules: brand.rules.disabled,
+    disabledRules: brand.rules.disabled.filter((id) => !LOCKED_RULES.includes(id)),
   });
 
   const ranked = rankBlockers(findings, doc);
