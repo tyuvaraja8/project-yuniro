@@ -15,7 +15,7 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [ ] **S7 API + streaming**: create/fetch analysis, stage stream (parse, static, links n/m, LLM, verdict), override endpoints, fix-queue endpoints, export endpoint, in-memory state.
 - [ ] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
 - [ ] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample".
-- [ ] **S10 Review queue + applied changes + undo + HTML export**.
+- [ ] **S10 Review queue + applied changes + HTML export** (no undo).
 - [ ] **S11 LLM layer (first-demo list)**: client, fallback chain, cache, 429 backoff, call counter, span verification, schema-validated output, skipped-stage behavior, the four grouped calls. Mocked tests plus recorded responses.
 - [ ] **S12 Broken sample + demo script**: finish `fixtures/emails/broken-sample.html`, run `/run-broken-sample`, tune for zero false positives on negative controls, rehearse the demo.
 

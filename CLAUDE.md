@@ -2,7 +2,7 @@
 
 ## Email Pre-Flight QA
 
-A pre-send gate for finished SFMC (Salesforce Marketing Cloud) marketing email HTML. A user pastes the HTML and gets **GO or NO-GO**, a short ranked list of blockers (not a long lint report), and fixes applied as exact, reversible text edits.
+A pre-send gate for finished SFMC (Salesforce Marketing Cloud) marketing email HTML. A user pastes the HTML and gets **GO or NO-GO**, a short ranked list of blockers (not a long lint report), and fixes applied as exact text edits (accepted fixes are final; there is no undo).
 
 SFMC is the first platform, delivered through a profile system so other platforms can be added later. This is a demo-first build that must be integrable later.
 
@@ -38,7 +38,7 @@ SFMC is the first platform, delivered through a profile system so other platform
 - `packages/engine/`: standalone check engine library. No server, UI, web-framework or Vercel imports, ever.
   - `src/schema/` shared zod schemas (findings, patches, analysis, API payloads)
   - `src/parser/` tolerant, position-preserving, SFMC-aware
-  - `src/patch/` apply, conflict detection, revalidate, undo
+  - `src/patch/` apply, conflict detection, revalidate (no undo)
   - `src/checks/` deterministic checks (one file per check family)
   - `src/network/` link fetching, redirect chains, landing-page capture, cache
   - `src/profiles/` platform profiles (`sfmc` first)
@@ -71,7 +71,7 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 ### HTML and fixes
 6. Never re-serialize HTML. Every fix is an exact `(start, end, replacement)` text edit against the original string (SPEC section 7).
 7. Protected regions are read by rules but never edited, except by a fix that targets the region itself: AMPscript blocks `%%[ ... ]%%`, inline tokens `%%Name%%`, inline AMPscript `%%=...=%%`, system strings, and Outlook conditionals `<!--[if mso]>`.
-8. Applying a patch revalidates the others. Overlaps are detected. Every applied patch can be undone, and deterministic checks re-run after each apply.
+8. Applying a patch revalidates the others. Overlaps are detected. There is no undo: each proposed fix is accepted or dismissed, and an accepted fix is final. Deterministic checks re-run after each apply.
 
 ### Severity discipline
 9. Unreachable, bot-blocked, timed-out or tokenized links are "unverified", never blockers. A missing optional field (subject, preheader) is "not provided", never a blocker.

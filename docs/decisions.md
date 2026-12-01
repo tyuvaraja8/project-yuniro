@@ -16,7 +16,7 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 ## Decided at M1 kickoff (owner confirmed in chat, 2026-12-01)
 - Build ALL rule IDs in SPEC section 8 now, including the Phase 2 ones (CMP-002, TXT-001, A11Y-001..005, SPAM-001/002). Phase 2 LLM fast-follow features and per-brand ruleset machinery stay out.
 - Repo layout follows `CLAUDE.md` (`parser`, `checks`, `network`, `apps/server` + `apps/web`), not the SPEC section 21 names. One decisions file: this one. The 12 sessions below map to milestones: S1-S3 = M1, S4+S6 = M2, S5 = M3, S7-S8 = M4, S9-S10 = M5, S11-S12 = M6.
-- No undo anywhere (SPEC section 19). Each fix is accepted or dismissed; accepted is final. (Stale undo wording remains in `CLAUDE.md` rule 8 and the S3/S10 lines below; treat it as dropped.)
+- No undo anywhere (SPEC section 19). Each fix is accepted or dismissed; accepted is final. (Stale undo wording was removed from `CLAUDE.md`, `.claude/rules/web-ui.md`, `docs/architecture.md` and `docs/phases.md`.)
 - An apex link that times out or is bot-blocked is "unverified" plus a Review warning; only a confirmed 4xx/5xx/DNS failure is a LINK-001/LINK-009 blocker (NFR-06 beats the "unreachable critical link" line in SPEC section 11).
 - Sample emails: use the union of SPEC Appendix A and `docs/broken-sample-spec.md`; Appendix A wins on conflicts.
 - Small rulings: primary CTA = first button-like link, else the largest text link, in document order; apex detection uses a small built-in two-level suffix list (co.uk etc.); only the higher subject rule fires above 70 characters; missing preheader = not-provided; the 429 error applies only to LLM-budget exhaustion and create still succeeds; anything unclassifiable is "cannot determine" at info level.
@@ -63,7 +63,9 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 | Link-check concurrency and timeout values | Session 5 | |
 
 ## Open questions for the owner (unverified; do not assume)
-- OpenRouter prompt-retention policy. Until confirmed, LLM layer is sample-content-only.
-- Are tokenized sample values available per brand for resolving URLs?
-- Which UTM parameters are required, and the campaign-name pattern?
-- Does an apex link that lands on a live page really only warrant a warning for the SFMC use case? (Design author's reading.)
+- OpenRouter prompt-retention policy. Until confirmed, LLM layer is sample-content-only. **Still open.** Owner wants to use the Nemotron 3 Ultra free model via OpenRouter; the model's id and its providers' data policies must be checked and recorded in `config/models.json` before any real email content is sent (needed from M6). Owner asked how to verify; see the chat answer on 2026-12-01.
+
+### Answered by the owner (2026-12-01)
+- Tokenized sample values per brand: none exist yet. The builder invents synthetic ones (fake data only) in the example brand's `tokenSampleValues`. _(My call, from owner permission.)_
+- UTM parameters and campaign pattern: no fixed set or pattern. The builder invents defaults: `utm_source`, `utm_medium`, `utm_campaign` required, campaign pattern `^[a-z0-9_]+$` (already in `config/brands/example-brand.json`). _(My call, from owner permission.)_
+- **Decided:** an apex link that lands on a live page is only a Review warning (LINK-002) for the SFMC use case. (Moved from the open list.)

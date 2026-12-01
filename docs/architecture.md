@@ -36,7 +36,7 @@ Proposed API (builder may refine):
 - fetch full analysis JSON
 - streaming channel: stage progress + findings as they arrive
 - record/clear a human override on a finding
-- fix queue: list, apply, dismiss, undo
+- fix queue: list, apply, dismiss (no undo)
 - export report as HTML
 
 Inputs: HTML is the focus. Subject and preheader optional; no from-name. Missing optional field = "not provided", never a blocker. [my call] Accept rendered HTML and templates with unrendered tokens. [default]
@@ -103,7 +103,7 @@ Ranking by blast radius: primary CTA links and tokens near the top first, then b
 ## 9. Review queue and applied changes
 Review queue [decided]: list of proposed changes, each with the finding it resolves, before/after edit, reason, risk level, source (rule or AI-suggested). Apply, dismiss, or apply a selection.
 Applied changes page [decided]: each applied change appears in order with exact before/after diff; also shows current HTML.
-Additions [my call]: undo per change; re-run deterministic checks after each apply so the verdict visibly updates; deterministic fixes one click, LLM fixes preview first; the `www` fix is proposed only after confirming the www host resolves.
+Additions [my call]: (undo was dropped, see docs/decisions.md); re-run deterministic checks after each apply so the verdict visibly updates; deterministic fixes one click, LLM fixes preview first; the `www` fix is proposed only after confirming the www host resolves.
 
 ## 10. Pages
 1. Analyze (polished): paste box, optional subject/preheader, profile choice, LLM toggle, "load broken sample". After run: big GO/NO-GO banner, ranked blockers each with Fix and Mark as OK, category breakdown, HTML with inline highlights, rendered preview with offenders outlined, plain-English summary.
