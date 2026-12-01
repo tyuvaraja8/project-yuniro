@@ -1,15 +1,53 @@
-import { startServer } from "./main.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { nodeVersionProblem } from "./node-version.js";
 
-// Usage: node dist/server.mjs [project-root] [--app-config <file>]
+// Usage: node server.mjs [project-root] [--app-config <file>] [--web-dir <folder>]
 //   project-root  the folder that holds config/ (default: the current folder)
 //   --app-config  a settings file instead of config/app.json (the demo uses config/demo.app.json)
-const args = process.argv.slice(2);
-const flag = args.indexOf("--app-config");
-const appConfig = flag >= 0 ? args[flag + 1] : undefined;
-const positional = args.filter((_, i) => i !== flag && i !== flag + 1);
-const root = positional[0] ?? process.cwd();
+//   --web-dir     the built web app (default: web/ next to config/ in the bundle, else dist/web)
+const MIN_NODE_MAJOR = 22;
 
-startServer({ root, ...(appConfig ? { appConfig } : {}) }).catch((err: unknown) => {
-  process.stderr.write(`Could not start: ${err instanceof Error ? err.message : String(err)}\n`);
+function fail(message: string): never {
+  process.stderr.write(`Could not start: ${message}\n`);
   process.exit(1);
-});
+}
+
+// checked before anything else is loaded, so an old Node gives this message and not a parse error
+const problem = nodeVersionProblem(process.versions.node, MIN_NODE_MAJOR);
+if (problem) fail(problem);
+
+const options = new Map<string, string>();
+const positional: string[] = [];
+const args = process.argv.slice(2);
+for (let i = 0; i < args.length; i++) {
+  const a = args[i] as string;
+  if (a === "--app-config" || a === "--web-dir") {
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) fail(`${a} needs a value.`);
+    options.set(a, value);
+    i += 1;
+  } else if (a.startsWith("--")) {
+    fail(`unknown option ${a}. The options are --app-config <file> and --web-dir <folder>.`);
+  } else {
+    positional.push(a);
+  }
+}
+if (positional.length > 1) fail(`unknown extra argument ${positional[1]}.`);
+
+const root = positional[0] ?? process.cwd();
+const appConfig = options.get("--app-config");
+const webDir =
+  options.get("--web-dir") ??
+  (existsSync(join(root, "web", "index.html")) ? join(root, "web") : undefined);
+
+try {
+  const { startServer } = await import("./main.js");
+  await startServer({
+    root,
+    ...(appConfig ? { appConfig } : {}),
+    ...(webDir ? { webDir } : {}),
+  });
+} catch (err: unknown) {
+  fail(err instanceof Error ? err.message : String(err));
+}

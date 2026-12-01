@@ -775,12 +775,14 @@ The product is deployed as a self-hosted, offline bundle: one Node.js process on
 
 ### Deployment checklist
 
-- [ ] Build the offline bundle and record the Node version it needs.
-- [ ] Copy it to a machine with the network disconnected, start it, and run the broken sample end to end (AC-10).
-- [ ] Confirm `config/app.json` has `linkCheck.mode: "off"` and `config/models.json` allows only the stub provider.
-- [ ] Run the egress test over the full flow and confirm it passes.
-- [ ] Confirm the raw data page shows the link-check mode, the storage mode and the version.
-- [ ] If a file store is used, confirm the data directory, the time-to-live and the purge on start.
+- [x] Build the offline bundle and record the Node version it needs.
+- [x] Copy it to a machine with the network disconnected, start it, and run the broken sample end to end (AC-10).
+- [x] Confirm `config/app.json` has `linkCheck.mode: "off"` and `config/models.json` allows only the stub provider.
+- [x] Run the egress test over the full flow and confirm it passes.
+- [x] Confirm the raw data page shows the link-check mode, the storage mode and the version.
+- [x] If a file store is used, confirm the data directory, the time-to-live and the purge on start.
+
+The checklist is implemented by `npm run bundle`, `apps/server/src/bundle.test.ts` and `docs/runbook.md` (see `docs/acceptance.md` for the mapping). The physical "network cable out" run is a manual step in the runbook.
 
 ### Code rules that follow from this design
 

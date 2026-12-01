@@ -1,0 +1,13 @@
+[
+  {
+    "url": "https://help.example.com/shipping-times?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped",
+    "state": "unverified",
+    "status": 403,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "unverifiedReason": "bot-protection"
+  },
+  { "url": "https://www.example.com/returns?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://shop.example.com/new-arrivals?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false }
+]

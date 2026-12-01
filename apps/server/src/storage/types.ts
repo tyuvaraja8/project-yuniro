@@ -28,6 +28,8 @@ export interface Session {
   findings: Finding[];
   verdict: Verdict | null;
   ranking: RankingEntry[];
+  /** Findings from the advisory stage (source llm); empty while no model is configured. */
+  advisory?: Finding[];
   complete: boolean;
 }
 

@@ -173,6 +173,13 @@ export const AnalysisInputSchema = z.object({
 });
 export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
 
+/** The plain-English summary at the top of a report (a fixed template, no model). */
+export const SummarySchema = z.object({
+  headline: z.string(),
+  points: z.array(z.string()),
+});
+export type Summary = z.infer<typeof SummarySchema>;
+
 /** One open blocker's place in the ranked list, with the reason in plain English. */
 export const RankingEntrySchema = z.object({
   findingId: z.string().min(1),
@@ -193,6 +200,8 @@ export const AnalysisSchema = z.object({
   verdict: VerdictSchema,
   /** Open blockers in ranked order (the same order as `verdict.openBlockers`). */
   ranking: z.array(RankingEntrySchema).default([]),
+  /** Plain-English summary built from the deterministic findings. */
+  summary: SummarySchema.default({ headline: "", points: [] }),
   /** Ids of applied patches, in the order they were applied. */
   appliedOrder: z.array(z.string()).default([]),
   currentHtml: z.string(),

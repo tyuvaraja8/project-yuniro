@@ -33,6 +33,7 @@ npm install
 | `npm run build`     | Bundle the server (`dist/server.mjs`) and the web app (`dist/web`) |
 | `npm start`         | Build, then start the server (settings in `config/app.json`)    |
 | `npm run demo`      | Build, then start with the broken sample's recorded link results |
+| `npm run bundle`    | Build the offline bundle into `dist/bundle`                     |
 
 To run one package's tests: `npx vitest run packages/engine`.
 
@@ -139,6 +140,14 @@ docs/        architecture, decisions, phases, broken-sample spec
 
 ## Deploy
 
-The product ships as an offline bundle (milestone M6): one Node.js process, installed from a local
-folder with the network disconnected. There is no Vercel, Upstash or other cloud service. See SPEC
-section 20 and ADR-006.
+The product ships as an offline bundle: one folder, one Node.js process, no install and no network.
+There is no Vercel, Upstash or other cloud service. See SPEC section 20 and ADR-006.
+
+```powershell
+npm run bundle
+```
+
+writes `dist/bundle` (server, screens, settings, start scripts, `SHA256SUMS`). Copy it to the target
+machine and run `start.cmd`. Steps, the manual offline check and troubleshooting are in
+`docs/runbook.md`; which test proves which acceptance criterion is in `docs/acceptance.md`; the demo
+walkthrough is `docs/demo-script.md`.

@@ -129,6 +129,7 @@ export function makeAnalysis(over: Partial<Analysis> = {}): Analysis {
     overrides: [],
     verdict: { result: "go", openBlockers: [], byCategory: {} },
     ranking: [],
+    summary: { headline: "", points: [] },
     appliedOrder: [],
     currentHtml: "<p>Hello</p>",
     ...over,

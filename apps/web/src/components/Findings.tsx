@@ -82,7 +82,7 @@ function FindingRow({
         {fixes.length === 0 && finding.severity !== "info" && (
           <span class="muted">No automatic fix</span>
         )}
-        {!asking && (
+        {!asking && finding.source !== "llm" && (
           <button
             type="button"
             class="secondary"

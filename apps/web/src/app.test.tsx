@@ -322,6 +322,29 @@ describe("the analyze page", () => {
   });
 });
 
+describe("the summary", () => {
+  it("shows the server's plain-English summary under the banner", async () => {
+    const analysis = makeAnalysis({
+      summary: {
+        headline: "No blockers remain, so this email can go.",
+        points: ["No link was checked."],
+      },
+    });
+    const root = mount(fake(analysis).api);
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelector(".summary .headline")!.textContent).toBe(
+      "No blockers remain, so this email can go.",
+    );
+    expect(root.querySelector(".summary li")!.textContent).toBe("No link was checked.");
+  });
+
+  it("shows nothing while the server has not written one yet", async () => {
+    const root = mount(fake(makeAnalysis()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.querySelector(".summary")).toBeNull();
+  });
+});
+
 describe("the review queue and applied changes", () => {
   it("says so when there is no analysis yet", () => {
     const root = mount(fake(makeAnalysis()).api, "#/queue");
@@ -569,5 +592,33 @@ describe("the banner and the session (review fixes)", () => {
     await waitFor(() => root.querySelector("[role=alert]"), "the error");
     await waitFor(() => !buttons(root, "Apply all")[0]!.disabled, "buttons free");
     expect(buttons(root, "Apply selection (1)")).toHaveLength(1);
+  });
+});
+
+describe("AI notes (review fixes)", () => {
+  it("offers no Mark as OK on an AI note, which cannot affect the verdict, and labels it", async () => {
+    const note = makeFinding("n", {
+      severity: "warning",
+      source: "llm",
+      confidence: "high",
+      ruleId: "LLM-NOTE",
+      message: "A model's observation",
+    });
+    const root = mount(fake(makeAnalysis({ findings: [note] })).api);
+    const row = await waitFor(
+      () => root.querySelector("[data-finding='n']") as HTMLElement | null,
+      "the AI note",
+    );
+    expect(row.textContent).toContain("AI-suggested");
+    expect(buttons(row, "Mark as OK")).toHaveLength(0);
+  });
+
+  it("does not collide when two summary points read the same", async () => {
+    const analysis = makeAnalysis({
+      summary: { headline: "h", points: ["Same line.", "Same line."] },
+    });
+    const root = mount(fake(analysis).api);
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelectorAll(".summary li")).toHaveLength(2);
   });
 });

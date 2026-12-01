@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Brightleaf Goods order has shipped</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #f4f4f4; }
+  table { border-collapse: collapse; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @name, @orderNumber, @trackingNumber, @carrier, @trackUrl
+  SET @name = AttributeValue("FirstName")
+  IF Empty(@name) THEN
+    SET @name = "there"
+  ENDIF
+  SET @orderNumber = AttributeValue("OrderNumber")
+  IF Empty(@orderNumber) THEN
+    SET @orderNumber = "your recent order"
+  ENDIF
+  SET @trackingNumber = AttributeValue("TrackingNumber")
+  IF Empty(@trackingNumber) THEN
+    SET @trackingNumber = "available shortly"
+  ENDIF
+  SET @carrier = AttributeValue("Carrier")
+  IF Empty(@carrier) THEN
+    SET @carrier = "our delivery partner"
+  ENDIF
+  SET @trackUrl = Concat("https://www.example.com/orders/track?tn=", @trackingNumber, "&utm_source=email&utm_medium=transactional&utm_campaign=order_shipped")
+]%%
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Track your package and see the expected delivery window.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<!--[if mso]>
+<table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+<![endif]-->
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:8px 32px 8px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:28px;line-height:34px;color:#111111;">Your order is on its way</h1>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Hi %%=v(@name)=%%, good news. We have handed %%=v(@orderNumber)=%% to %%=v(@carrier)=%% and it is now on the move.</p>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Tracking number: <strong>%%=v(@trackingNumber)=%%</strong></p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:8px 32px 24px 32px;">
+      <!--[if mso]>
+      <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="%%=RedirectTo(@trackUrl)=%%" style="height:48px;v-text-anchor:middle;width:240px;" arcsize="9%" stroke="f" fillcolor="#0a4fd6">
+        <w:anchorlock/>
+        <center style="color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">Track your package</center>
+      </v:roundrect>
+      <![endif]-->
+      <!--[if !mso]><!-->
+      <a href="%%=RedirectTo(@trackUrl)=%%" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;line-height:48px;width:240px;text-align:center;text-decoration:none;border-radius:4px;">Track your package</a>
+      <!--<![endif]-->
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px;"><img src="https://www.example.com/img/divider.png" width="536" height="2" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/spacer.gif" width="1" height="20" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px 16px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h2 style="margin:0 0 8px 0;font-size:20px;line-height:26px;color:#111111;">What is in the box</h2>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td width="96" valign="top" style="padding:0 16px 12px 0;"><img src="https://www.example.com/img/order-tote.jpg" width="96" height="96" alt="A navy canvas tote bag" style="display:block;border:0;"></td>
+          <td valign="top" style="padding:0 0 12px 0;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">Canvas tote bag, navy<br>Quantity: 1</td>
+        </tr>
+        <tr>
+          <td width="96" valign="top" style="padding:0 16px 12px 0;"><img src="https://www.example.com/img/order-bottle.jpg" width="96" height="96" alt="A green insulated water bottle" style="display:block;border:0;"></td>
+          <td valign="top" style="padding:0 0 12px 0;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">Insulated water bottle, green<br>Quantity: 2</td>
+        </tr>
+      </table>
+      <h2 style="margin:16px 0 8px 0;font-size:20px;line-height:26px;color:#111111;">Need a hand?</h2>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Read our <a href="https://help.example.com/shipping-times?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped" style="color:#0a4fd6;">shipping times guide</a> or our <a href="https://www.example.com/returns?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped" style="color:#0a4fd6;">returns policy</a>. While you wait, you can also <a href="https://shop.example.com/new-arrivals?utm_source=email&utm_medium=transactional&utm_campaign=order_shipped" style="color:#0a4fd6;">see the new arrivals</a>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px;background-color:#f2f2f2;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      You are receiving this email because you placed an order with Brightleaf Goods.<br>
+      Brightleaf Goods, 100 Sample Street, Examplecity, EX 12345<br>
+      <a href="%%unsub_center_url%%" style="color:#444444;">Unsubscribe</a>
+    </td>
+  </tr>
+</table>
+<!--[if mso]>
+</td></tr></table>
+<![endif]-->
+</td></tr>
+</table>
+<img src="https://www.example.com/open?sk=%%_subscriberkey%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>

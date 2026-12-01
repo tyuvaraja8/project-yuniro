@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { analyze } from "./analyze.js";
 import { BrandConfigSchema } from "./config/brand.js";
@@ -239,7 +239,12 @@ describe("broken sample (AC-1, AC-3)", () => {
 });
 
 describe("clean emails: zero blockers and zero warnings (AC-9, local corpus)", () => {
-  for (const name of ["clean-01-www-links", "clean-02-ampscript-fallbacks", "clean-03-minimal"]) {
+  // every clean-*.html in fixtures/emails joins the corpus, so a new clean email is checked at once
+  const names = readdirSync(new URL("../../../fixtures/emails/", import.meta.url))
+    .filter((f) => /^clean-.*\.html$/.test(f))
+    .map((f) => f.replace(/\.html$/, ""));
+  it("has at least six clean emails", () => expect(names.length).toBeGreaterThanOrEqual(6));
+  for (const name of names) {
     it(name, () => {
       const fx = load(name);
       const r = run(fx);

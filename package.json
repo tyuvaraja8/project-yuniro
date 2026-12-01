@@ -12,11 +12,12 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "build:server": "rolldown apps/server/src/bin.ts --platform node --format esm --file dist/server.mjs",
+    "build:server": "node scripts/build-server.mjs",
     "start": "npm run build && node dist/server.mjs",
     "build:web": "node scripts/build-web.mjs",
     "build": "npm run build:server && npm run build:web",
-    "demo": "npm run build && node dist/server.mjs . --app-config config/demo.app.json"
+    "demo": "npm run build && node dist/server.mjs . --app-config config/demo.app.json",
+    "bundle": "node scripts/make-bundle.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

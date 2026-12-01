@@ -26,22 +26,12 @@ th{background:#f6f8fa} code,pre{font:13px/1.4 ui-monospace,Consolas,monospace;wh
 .muted{color:#57606a}
 `;
 
-function summary(a: Analysis): string {
-  const open = a.findings.filter((f) => f.status === "open");
-  const blockers = open.filter((f) => f.severity === "blocker").length;
-  const warnings = open.filter((f) => f.severity === "warning").length;
-  if (a.verdict.result === "go") {
-    return `No blockers remain. ${warnings} warning${warnings === 1 ? "" : "s"} still open.`;
-  }
-  return `${blockers} blocker${blockers === 1 ? "" : "s"} must be fixed or marked OK before this email can go. ${warnings} warning${warnings === 1 ? "" : "s"} open.`;
-}
-
 function findingRows(findings: Finding[]): string {
   if (findings.length === 0) return `<tr><td colspan="5" class="muted">None.</td></tr>`;
   return findings
     .map(
       (f) =>
-        `<tr><td><code>${e(f.ruleId)}</code></td><td>${e(f.severity)}</td><td>${e(f.status)}</td><td>${e(f.message)}</td><td>${f.span.start}&ndash;${f.span.end}</td></tr>`,
+        `<tr><td><code>${e(f.ruleId)}</code>${f.source === "llm" ? " <strong>AI-suggested</strong>" : ""}</td><td>${e(f.severity)}</td><td>${e(f.status)}</td><td>${e(f.message)}</td><td>${f.span.start}&ndash;${f.span.end}</td></tr>`,
     )
     .join("");
 }
@@ -93,7 +83,8 @@ export function renderReport(a: Analysis): string {
 <h1>Email Pre-Flight QA report</h1>
 <p class="muted">Analysis ${e(a.id)} &middot; ${e(a.createdAt)}</p>
 <div class="banner ${go ? "go" : "nogo"}">${go ? "GO" : "NO-GO"}</div>
-<p>${e(summary(a))}</p>
+<p>${e(a.summary.headline)}</p>
+<ul>${a.summary.points.map((p) => `<li>${e(p)}</li>`).join("")}</ul>
 <h2>By category</h2>
 <table><tr><th>Category</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>${categories}</table>
 <h2>Blockers</h2>

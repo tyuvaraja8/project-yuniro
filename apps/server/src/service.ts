@@ -4,6 +4,9 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  runAdvisory,
+  type AdvisoryProvider,
+  buildSummary,
   clearOverride,
   dismissPatch,
   linkRequestsFor,
@@ -44,6 +47,9 @@ export interface ServiceDeps {
   storage: Storage;
   checker: LinkChecker;
   brand: BrandConfig;
+  /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
+  advisory?: AdvisoryProvider;
+  advisoryTimeoutMs?: number;
   now?: () => number;
   newId?: () => string;
   /** Structured log lines: ids, stages and durations only, never email content. */
@@ -91,6 +97,10 @@ export interface AnalysisService {
 
 const STAGES: StageName[] = ["parse", "static", "links", "llm", "verdict"];
 const PROVISIONAL: Verdict = { result: "no-go", openBlockers: [], byCategory: {} };
+const STILL_CHECKING = {
+  headline: "Still checking: these results are not final yet.",
+  points: [] as string[],
+};
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -139,6 +149,19 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       overrides: s.overrides,
       verdict: s.verdict ?? PROVISIONAL,
       ranking: s.ranking,
+      summary:
+        !s.complete && s.stages.verdict.state !== "done"
+          ? STILL_CHECKING
+          : buildSummary({
+              verdict: s.verdict ?? PROVISIONAL,
+              findings: s.findings,
+              ranking: s.ranking,
+              links: s.links,
+              overrides: s.overrides,
+              notProvided: (["subject", "preheader"] as const).filter(
+                (k) => (s.input[k] ?? "").trim() === "",
+              ),
+            }),
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
@@ -156,11 +179,11 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       {
         overrides: s.overrides,
         ...(s.state ? { state: s.state } : {}),
-        previousFindings: s.findings,
+        previousFindings: s.findings.filter((f) => f.source === "rule"),
       },
     );
     s.state = report.state;
-    s.findings = [...report.findings, ...report.resolved];
+    s.findings = [...report.findings, ...report.resolved, ...(s.advisory ?? [])];
     s.verdict = report.verdict;
     s.ranking = report.ranked.map((r) => ({
       findingId: r.finding.id,
@@ -260,8 +283,57 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         });
       }
 
-      // advisory stage: absent in Phase 1 (ADR-006)
-      await setStage(id, "llm", { state: "skipped", ms: 0 });
+      // advisory stage: no model in Phase 1 (ADR-006), so it reads "skipped"; if a provider is
+      // ever configured its answer is validated, capped at warning and kept out of the verdict
+      current = "llm";
+      if (!deps.advisory) {
+        await setStage(id, "llm", { state: "skipped", ms: 0 });
+      } else {
+        const t3 = now();
+        await setStage(id, "llm", { state: "running" });
+        const snap = await load(id);
+        const shown = snap.state?.current ?? snap.input.html;
+        const result = await runAdvisory(
+          deps.advisory,
+          {
+            html: shown,
+            ...(snap.input.subject !== undefined ? { subject: snap.input.subject } : {}),
+            ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
+          },
+          { timeoutMs: deps.advisoryTimeoutMs ?? 20_000 },
+        );
+        log({
+          event: "advisory",
+          id,
+          state: result.state,
+          count: result.findings.length,
+          dropped: result.dropped,
+          ...(result.reason ? { reason: result.reason } : {}),
+        });
+        // The answer points into the text the model was shown. If a fix changed that text while
+        // it was thinking, the positions are wrong: throw the answer away.
+        let kept = result.findings;
+        if (kept.length > 0) {
+          kept = await withLock(id, async () => {
+            const s = await load(id);
+            const now = s.state?.current ?? s.input.html;
+            const stale = now !== shown;
+            if (stale) return [];
+            s.advisory = result.findings;
+            rerun(s);
+            await storage.save(s);
+            return result.findings;
+          });
+          if (kept.length > 0) await emit(id, { type: "findings", data: { findings: kept } });
+        }
+        await setStage(id, "llm", {
+          state:
+            result.state === "done" && (kept.length > 0 || result.findings.length === 0)
+              ? "done"
+              : "skipped",
+          ms: now() - t3,
+        });
+      }
       current = "verdict";
       await setStage(id, "verdict", { state: "done", ms: 0 });
     } catch (err) {
@@ -293,7 +365,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           ...(request.subject !== undefined ? { subject: request.subject } : {}),
           ...(request.preheader !== undefined ? { preheader: request.preheader } : {}),
           profile: "sfmc",
-          llmEnabled: false, // reserved: there is no advisory stage in Phase 1
+          llmEnabled: false, // reserved; any advisory provider is set up on the server, never per request
         },
         stages: Object.fromEntries(STAGES.map((n) => [n, { state: "pending" }])) as Record<
           StageName,
@@ -339,6 +411,10 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const s = await load(id);
         const target = s.findings.find((f) => f.id === findingId && f.status !== "resolved");
         if (!target) throw notFound();
+        if (target.source === "llm") {
+          // an AI note never affects the verdict, so there is nothing to mark OK
+          throw new ServiceError(400, { error: "invalid_input", fields: ["findingId"] });
+        }
         if (note.trim() === "") {
           throw new ServiceError(400, { error: "invalid_input", fields: ["note"] });
         }
@@ -385,6 +461,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           });
         }
         s.state = result.state;
+        s.advisory = []; // their positions were in the text before this fix
         rerun(s);
         await storage.save(s);
         return {

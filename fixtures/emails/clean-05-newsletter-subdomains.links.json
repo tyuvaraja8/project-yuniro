@@ -1,0 +1,32 @@
+[
+  { "url": "https://www.example.com/?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  {
+    "url": "https://blog.example.com/guides/linen-care?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring",
+    "state": "ok-redirect",
+    "status": 200,
+    "chain": [
+      "https://blog.example.com/guides/linen-care/?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring"
+    ],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  { "url": "https://blog.example.com/stories/community-garden?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://blog.example.com/stories/slow-mornings?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://blog.example.com/guides/capsule-wardrobe?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://blog.example.com/archive?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://shop.example.com/footwear/leather-sandals?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  {
+    "url": "https://shop.example.com/accessories/sun-hats?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring",
+    "state": "unverified",
+    "status": 403,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "unverifiedReason": "bot-protection"
+  },
+  { "url": "https://shop.example.com/new-arrivals?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/stores?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/help/delivery?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/returns?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/preferences?utm_source=email&utm_medium=newsletter&utm_campaign=journal_spring", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false }
+]
