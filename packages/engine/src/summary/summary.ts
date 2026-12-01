@@ -98,5 +98,17 @@ export function buildSummary(input: SummaryInput): Summary {
     );
   }
 
-  return { headline, points };
+  return { headline, points, notes: [...BEFORE_YOU_SEND] };
 }
+
+/**
+ * What a static check of the HTML cannot tell you. Fixed text, shown at the end of every report.
+ * Colors and sizes are read from inline styles only (DECISIONS: Phase 2, Q8).
+ */
+export const BEFORE_YOU_SEND: readonly string[] = [
+  "Colors and font sizes were read from inline styles and attributes only. Styles that live in a <style> block were not resolved, so contrast and small-text checks may miss them.",
+  "Check how the email renders in real browsers and the main email apps (Outlook, Gmail, Apple Mail, mobile). This tool reads the code; it does not draw the email.",
+  "Send a test to yourself and a few real inboxes, or use a testing platform, before the real send. Check images, links and personalization with live data.",
+  "Check the dark-mode look and the preview text as they appear in the inbox.",
+  "Links were only followed if link checking was on. A link marked unverified was not confirmed either way.",
+];

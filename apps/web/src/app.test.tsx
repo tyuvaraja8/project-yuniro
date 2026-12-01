@@ -334,10 +334,14 @@ describe("the summary", () => {
       summary: {
         headline: "No blockers remain, so this email can go.",
         points: ["No link was checked."],
+        notes: ["Check live rendering before you send."],
       },
     });
     const root = mount(fake(analysis).api);
     await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelector(".summary .send-notes")!.textContent).toContain(
+      "Check live rendering",
+    );
     expect(root.querySelector(".summary .headline")!.textContent).toBe(
       "No blockers remain, so this email can go.",
     );
@@ -621,7 +625,7 @@ describe("AI notes (review fixes)", () => {
 
   it("does not collide when two summary points read the same", async () => {
     const analysis = makeAnalysis({
-      summary: { headline: "h", points: ["Same line.", "Same line."] },
+      summary: { headline: "h", points: ["Same line.", "Same line."], notes: [] },
     });
     const root = mount(fake(analysis).api);
     await waitFor(() => root.querySelector(".summary"), "the summary");

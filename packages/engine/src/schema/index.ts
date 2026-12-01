@@ -189,6 +189,8 @@ export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
 export const SummarySchema = z.object({
   headline: z.string(),
   points: z.array(z.string()),
+  /** Fixed "before you send" reminders about what this tool cannot see (never affect the verdict). */
+  notes: z.array(z.string()).default([]),
 });
 export type Summary = z.infer<typeof SummarySchema>;
 
@@ -213,7 +215,7 @@ export const AnalysisSchema = z.object({
   /** Open blockers in ranked order (the same order as `verdict.openBlockers`). */
   ranking: z.array(RankingEntrySchema).default([]),
   /** Plain-English summary built from the deterministic findings. */
-  summary: SummarySchema.default({ headline: "", points: [] }),
+  summary: SummarySchema.default({ headline: "", points: [], notes: [] }),
   /** Ids of applied patches, in the order they were applied. */
   appliedOrder: z.array(z.string()).default([]),
   currentHtml: z.string(),

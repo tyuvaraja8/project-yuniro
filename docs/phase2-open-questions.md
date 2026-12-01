@@ -20,3 +20,15 @@ plain "go with your defaults" is a valid answer.
 
 - The unsubscribe check is locked at two levels (the schema, and where findings are made), so even a raw brand object cannot switch it off.
 - Raising a rule's severity by brand stays off until you say otherwise (Q4), because the engine's own catalog says a rule may lower its severity, never raise it.
+
+## Owner answers (2026-12-02)
+
+| # | Answer | Status |
+| --- | --- | --- |
+| Q1, Q9 | Guided fixes in Phase 2 (not Phase 3). Scope: any value that can be swapped in cleanly (URL, alt text, subject; preheader and button text where the replacement is a plain text span). | To build |
+| Q2 | Deterministic advisory heuristics go to Phase 3. | Deferred |
+| Q3 | Wants a hosted-LLM demo with synthetic HTML and AMPscript only. This reverses ADR-006 (Decided), so it waits for explicit confirmation. | Waiting on owner |
+| Q4 | Lower-only. | Done |
+| Q5 | Also lock the https://www. link rule (LINK-001, LINK-002). | Done |
+| Q6, Q7 | Keep. | Done |
+| Q8 | Stay inline-only. "Before you send" notes added to every report (inline-style limit, live rendering, test sends, dark mode, link checking). | Done |

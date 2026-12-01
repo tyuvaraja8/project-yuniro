@@ -85,6 +85,7 @@ export function renderReport(a: Analysis): string {
 <div class="banner ${go ? "go" : "nogo"}">${go ? "GO" : "NO-GO"}</div>
 <p>${e(a.summary.headline)}</p>
 <ul>${a.summary.points.map((p) => `<li>${e(p)}</li>`).join("")}</ul>
+${a.summary.notes.length > 0 ? `<h2>Before you send</h2><ul>${a.summary.notes.map((n) => `<li>${e(n)}</li>`).join("")}</ul>` : ""}
 <h2>By category</h2>
 <table><tr><th>Category</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>${categories}</table>
 <h2>Blockers</h2>

@@ -7,8 +7,11 @@ import { RULE_CATALOG } from "../checks/catalog.js";
  * Phase 2 stay valid: every new setting has a default.
  */
 
-/** Rules a brand file may not switch off or lower: the unsubscribe link is a legal requirement. */
-export const LOCKED_RULES: readonly string[] = ["CMP-001"];
+/**
+ * Rules a brand file may not switch off or lower: the unsubscribe link is a legal requirement
+ * (CMP-001), and the https://www. link form is required for sends to work in SFMC (LINK-001/002).
+ */
+export const LOCKED_RULES: readonly string[] = ["CMP-001", "LINK-001", "LINK-002"];
 
 const SEVERITY_RANK = { info: 0, warning: 1, blocker: 2 } as const;
 
