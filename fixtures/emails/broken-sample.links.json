@@ -1,0 +1,207 @@
+[
+  {
+    "url": "https://example.com/spring-sale?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "broken",
+    "status": 404,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "wwwHostResolves": true
+  },
+  {
+    "url": "https://example.com/new-arrivals?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "wwwHostResolves": true,
+    "landing": { "title": "New arrivals | Brightleaf Goods", "h1": "New arrivals", "excerpt": "Browse the latest spring arrivals from Brightleaf Goods, from outerwear to footwear and accessories.", "soft404": false }
+  },
+  {
+    "url": "http://www.example.com/terms?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "Terms of sale | Brightleaf Goods", "h1": "Terms of sale", "excerpt": "These terms apply to every order placed with Brightleaf Goods online and in store.", "soft404": false }
+  },
+  {
+    "url": "https://www.example.com/terms?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "Terms of sale | Brightleaf Goods", "h1": "Terms of sale", "excerpt": "These terms apply to every order placed with Brightleaf Goods online and in store.", "soft404": false }
+  },
+  {
+    "url": "https://www.example.com/old-collection?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "broken",
+    "status": 404,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/go/partner?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok-redirect",
+    "status": 200,
+    "chain": [
+      "https://www.example.net/r/partner",
+      "https://track.example.org/r/2",
+      "https://www.example.org/partner-offers"
+    ],
+    "domainChanged": true,
+    "httpsDowngrade": false,
+    "landing": { "title": "Partner offers", "h1": "Partner offers", "excerpt": "Offers from our partner brands, available for a limited time with selected retailers.", "soft404": false }
+  },
+  {
+    "url": "https://www.example.com/legacy/promo?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok-redirect",
+    "status": 200,
+    "chain": [
+      "http://www.example.com/promo/legacy"
+    ],
+    "domainChanged": false,
+    "httpsDowngrade": true,
+    "landing": { "title": "Legacy promotions | Brightleaf Goods", "h1": "Legacy promotions", "excerpt": "A look back at earlier Brightleaf Goods promotions and the ranges they covered.", "soft404": false }
+  },
+  {
+    "url": "https://www.example.com/gift-guide?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "Page not found", "h1": "Page not found", "excerpt": "Sorry, we could not find that page.", "soft404": true }
+  },
+  {
+    "url": "https://www.example.org/members-only?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "unverified",
+    "status": 403,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "unverifiedReason": "bot-protection"
+  },
+  {
+    "url": "https://www.example.com/product?pid=%%ProductID%%&utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "unverified",
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "unverifiedReason": "tokenized"
+  },
+  {
+    "url": "https://www.example.net/deal?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "Deal of the week", "h1": "Deal of the week", "excerpt": "This week's featured deal from our partner site, with details on how to claim it.", "soft404": false }
+  },
+  {
+    "url": "https://bit.ly/abc123?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "wwwHostResolves": false
+  },
+  {
+    "url": "https://www.example.com/size-guide?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "Size guide | Brightleaf Goods", "h1": "Size guide", "excerpt": "Find your fit with our measurement charts for clothing and footwear.", "soft404": false }
+  },
+  {
+    "url": "https://www.examp1e.com/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://xn--exmple-cua.com/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "unverified",
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "wwwHostResolves": false,
+    "unverifiedReason": "timeout"
+  },
+  {
+    "url": "https://www.example.com@evil.example/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "unverified",
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "wwwHostResolves": false,
+    "unverifiedReason": "timeout"
+  },
+  {
+    "url": "https://www.example.com/about-us",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "landing": { "title": "About us | Brightleaf Goods", "h1": "About us", "excerpt": "Brightleaf Goods is a small team that designs and sells everyday clothing and accessories.", "soft404": false }
+  },
+  {
+    "url": "https://www.example.com/men/jackets?utm_source=email&utm_medium=newsletter&utm_campaign=Spring_Sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/kids/rain-boots?utm_source=email&utm_medium=newsletter&utm_campaign=spring-sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/women/spring-dresses?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://shop.example.com/collections/spring-edit?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/lookbook?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/account/orders?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale",
+    "state": "ok",
+    "status": 200,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "verdict": "go",
+  "findings": [],
+  "notFlagged": [
+    { "spanText": "%%=v(@name)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=v(@city)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=IIF(Empty(AttributeValue(\"Tier\")), \"member\", AttributeValue(\"Tier\"))=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=RedirectTo(@shopUrl)=%%", "ruleIds": ["LINK-001", "LINK-003", "LINK-012", "UTM-001", "TOK-001"] },
+    { "spanText": "<!--[if mso]>", "ruleIds": ["TOK-002", "A11Y-004"] },
+    { "spanText": "%%Member_Addr%%", "ruleIds": ["TOK-001", "CMP-002"] },
+    { "spanText": "%%unsub_center_url%%", "ruleIds": ["CMP-001", "LINK-001", "UTM-001", "TOK-001"] }
+  ]
+}

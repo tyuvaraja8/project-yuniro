@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brightleaf Goods spring sale</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #f4f4f4; }
+  table { border-collapse: collapse; }
+  img { -ms-interpolation-mode: bicubic; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[ VAR @name SET @name = AttributeValue("FirstName") IF Empty(@name) THEN SET @name = "friend" ENDIF ]%%
+%%[ VAR @url SET @url = "https://www.example.com/account/orders?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" ]%%
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">HUGE SALE!!! dont miss the biggest savings, today only</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td id="top" align="center">
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:12px;font-family:Arial,sans-serif;font-size:14px;color:#444444;">
+      Trouble viewing this email? <a href="%%view_email_url%%" style="color:#444444;">View in browser</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/spring-hero.jpg" width="600" height="280" style="display:block;border:0;width:100%;"></td>
+  </tr>
+  <tr>
+    <td style="padding:24px 32px 8px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:28px;line-height:34px;color:#111111;">Spring savings for %%=v(@name)=%%</h1>
+      <p style="margin:0 0 12px 0;">Hi %%FirstName%%, the biggest event of the season is here. Take 20% off our spring range and enjoy FREE!!! shipping.</p>
+      <p style="margin:0 0 12px 0;">Hi , your order is ready for pickup at your nearest store.</p>
+      <p style="margin:0 0 12px 0;">This offer ends Friday, March 3, 2026, so act now.</p>
+      <p style="margin:0 0 12px 0;">Every shopper this week could be a winner of our monthly draw.</p>
+      <p style="margin:0 0 12px 0;">Your top pick today: %%=IIF(Empty(@name),"friend",@name)=%%, we saved it for you.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:8px 32px 24px 32px;">
+      <a href="https://example.com/spring-sale?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;text-decoration:none;border-radius:4px;">Shop the spring sale</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:0 32px;">
+<!--[if mso]>
+<table width="520" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td style="font-family:Arial,sans-serif;font-size:16px;color:#222222;">Spring savings are available in store as well.</td></tr></table>
+<![endif]-->
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px;"><img src="https://www.example.com/img/divider.png" width="536" height="2" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td style="padding:16px 32px;">
+      <table class="promo-grid" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td width="200" valign="top"><img src="https://www.example.com/img/product-01.jpg" width="180" height="180" alt="IMG_2041.jpg" style="display:block;border:0;"></td>
+          <td valign="top" style="font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+            <h3 style="margin:0 0 8px 0;font-size:18px;color:#111111;">Picked for you</h3>
+            <p style="margin:0 0 12px 0;color:#aaaaaa;background-color:#ffffff;">Returns are accepted on all full-price orders.</p>
+            <p style="margin:0;font-size:11px;line-height:16px;color:#333333;">Selected items only, while stock lasts.</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/spacer.gif" width="1" height="24" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px 16px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <p style="margin:0 0 12px 0;"><a href="https://example.com/new-arrivals?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">See the new arrivals</a></p>
+      <p style="margin:0 0 12px 0;"><a href="http://www.example.com/terms?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Terms of sale</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/old-collection?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Last season collection</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/go/partner?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Our partner offers</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/legacy/promo?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Legacy promotions</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/gift-guide?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Gift guide</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.org/members-only?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Members lounge</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/product?pid=%%ProductID%%&utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">View your featured pick</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.net/deal?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">www.example.com/deal</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://bit.ly/abc123?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Flash picks</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/size-guide?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale " style="color:#0a4fd6;">Size guide</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://staging.example.com/x?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Preview page</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://localhost:3000/y?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Local preview</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://192.168.1.10/offer?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Warehouse offer</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.examp1e.com/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Partner store</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://xn--exmple-cua.com/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">International store</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com@evil.example/?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Account sign-in</a></p>
+      <p style="margin:0 0 12px 0;"><a href="" style="color:#0a4fd6;">Shop shoes</a></p>
+      <p style="margin:0 0 12px 0;"><a href="TBD" style="color:#0a4fd6;">Gift cards</a></p>
+      <p style="margin:0 0 12px 0;"><a href="javascript:void(0)" style="color:#0a4fd6;">Open menu</a></p>
+      <p style="margin:0 0 12px 0;"><a href="#" style="color:#0a4fd6;">Size chart</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/about-us" style="color:#0a4fd6;">About us</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/men/jackets?utm_source=email&utm_medium=newsletter&utm_campaign=Spring_Sale" style="color:#0a4fd6;">Men jackets</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/kids/rain-boots?utm_source=email&utm_medium=newsletter&utm_campaign=spring-sale" style="color:#0a4fd6;">Kids rain boots</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://www.example.com/women/spring-dresses?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">Spring dresses</a></p>
+      <p style="margin:0 0 12px 0;"><a href="https://shop.example.com/collections/spring-edit?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">The spring edit</a></p>
+      <p style="margin:0 0 12px 0;">For the full range, <a href="https://www.example.com/lookbook?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale" style="color:#0a4fd6;">click here</a>.</p>
+      <p style="margin:0 0 12px 0;"><a href="%%=RedirectTo(@url)=%%" style="color:#0a4fd6;">Track your order</a></p>
+      <p style="margin:0 0 12px 0;">Questions? <a href="mailto:hello@example.com" style="color:#0a4fd6;">Email us</a> or <a href="tel:+15555550100" style="color:#0a4fd6;">call (555) 555-0100</a>.</p>
+      <p style="margin:0 0 12px 0;"><a href="#top" style="color:#0a4fd6;">Back to top</a></p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px;background-color:#f2f2f2;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      You are receiving this email because you shopped with Brightleaf Goods.<br>
+      Lorem ipsum dolor sit amet, consectetur adipiscing elit.<br>
+      [Insert offer here]<br>
+      TODO confirm legal copy<br>
+%%[
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+<img src="https://www.example.com/open?sk=%%_subscriberkey%%" width="1" height="1" style="display:block;border:0;">
+</body>
+</html>

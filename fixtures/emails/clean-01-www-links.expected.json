@@ -1,0 +1,11 @@
+{
+  "verdict": "go",
+  "findings": [],
+  "notFlagged": [
+    { "spanText": "https://www.example.com/spring-launch", "ruleIds": ["LINK-001", "LINK-002", "UTM-001", "UTM-002", "UTM-003"] },
+    { "spanText": "%%unsub_center_url%%", "ruleIds": ["CMP-001", "LINK-001", "UTM-001", "TOK-001"] },
+    { "spanText": "100 Sample Street, Examplecity, EX 12345", "ruleIds": ["CMP-002"] },
+    { "spanText": "img/spacer.gif", "ruleIds": ["IMG-001", "IMG-002"] },
+    { "spanText": "img/divider.png", "ruleIds": ["IMG-001", "IMG-002"] }
+  ]
+}

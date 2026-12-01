@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your member picks</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #f4f4f4; }
+  table { border-collapse: collapse; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @name, @city, @shopUrl
+  SET @name = AttributeValue("FirstName")
+  IF Empty(@name) THEN
+    SET @name = "friend"
+  ENDIF
+  SET @city = AttributeValue("City")
+  IF Empty(@city) THEN
+    SET @city = "your area"
+  ENDIF
+  SET @shopUrl = "https://www.example.com/shop?utm_source=email&utm_medium=newsletter&utm_campaign=member_picks"
+]%%
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Three items chosen for you, plus a reminder about your saved cart.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<!--[if mso]>
+<table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+<![endif]-->
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:12px;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      Trouble viewing this email? <a href="%%view_email_url%%" style="color:#444444;">View it in your browser</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:8px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:28px;line-height:34px;color:#111111;">Hello, %%=v(@name)=%%</h1>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Your %%=IIF(Empty(AttributeValue("Tier")), "member", AttributeValue("Tier"))=%% picks are ready. We chose them with shoppers in %%=v(@city)=%% in mind, and each one is in stock today.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:8px 32px 24px 32px;">
+      <a href="%%=RedirectTo(@shopUrl)=%%" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;text-decoration:none;border-radius:4px;">Browse your member picks</a>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px;"><img src="https://www.example.com/img/divider.png" width="536" height="2" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/spacer.gif" width="1" height="20" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px 16px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h2 style="margin:0 0 8px 0;font-size:20px;line-height:26px;color:#111111;">A closer look</h2>
+      <img src="https://www.example.com/img/member-pick-01.jpg" width="536" height="240" alt="A navy canvas tote bag on a wooden bench" style="display:block;border:0;width:100%;margin:0 0 12px 0;">
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">The canvas tote is a favorite among members. See the full <a href="https://www.example.com/accessories/totes?utm_source=email&utm_medium=newsletter&utm_campaign=member_picks" style="color:#0a4fd6;">tote collection</a> or review your <a href="https://www.example.com/account/saved-cart?utm_source=email&utm_medium=newsletter&utm_campaign=member_picks" style="color:#0a4fd6;">saved cart</a>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px;background-color:#f2f2f2;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      You are receiving this email because you are a Brightleaf Goods member.<br>
+      %%Member_Busname%%, %%Member_Addr%%, %%Member_City%%, %%Member_State%% %%Member_PostalCode%%<br>
+      <a href="%%unsub_center_url%%" style="color:#444444;">Unsubscribe</a>
+    </td>
+  </tr>
+</table>
+<!--[if mso]>
+</td></tr></table>
+<![endif]-->
+</td></tr>
+</table>
+<img src="https://www.example.com/open?sk=%%_subscriberkey%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>

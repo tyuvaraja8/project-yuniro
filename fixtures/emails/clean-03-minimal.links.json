@@ -1,0 +1,3 @@
+[
+  { "url": "https://shop.example.com/collections/new?utm_source=email&utm_medium=newsletter&utm_campaign=quick_note", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false }
+]

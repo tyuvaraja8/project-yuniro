@@ -1,0 +1,7 @@
+[
+  { "url": "https://www.example.com/spring-launch?utm_source=email&utm_medium=newsletter&utm_campaign=spring_launch", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/women/linen-jackets?utm_source=email&utm_medium=newsletter&utm_campaign=spring_launch", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/men/canvas-sneakers?utm_source=email&utm_medium=newsletter&utm_campaign=spring_launch", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/kids/rain-boots?utm_source=email&utm_medium=newsletter&utm_campaign=spring_launch", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false },
+  { "url": "https://www.example.com/returns?utm_source=email&utm_medium=newsletter&utm_campaign=spring_launch", "state": "ok", "status": 200, "chain": [], "domainChanged": false, "httpsDowngrade": false }
+]
