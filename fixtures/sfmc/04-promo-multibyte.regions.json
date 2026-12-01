@@ -1,0 +1,19 @@
+[
+  { "kind": "ampBlock", "text": "%%[\n  VAR @fn, @lang, @discount, @banner, @link, @cta\n  SET @fn = AttributeValue(\"FirstName\")\n  SET @lang = AttributeValue(\"Lang\")\n  SET @discount = Lookup(\"Promos\", \"Pct\", \"Code\", \"SUN25\")\n  SET @link = \"https://www.sunbeam.example.com/sale?utm_source=email&utm_medium=promo\"\n  IF @lang == \"ja\" THEN\n    SET @banner = \"夏のセール：最大25％オフ ☀️\"\n    SET @cta = \"今すぐ見る\"\n  ELSEIF @lang == \"es\" THEN\n    SET @banner = \"¡Gran liquidación de verano! Ñandú & café\"\n    SET @cta = \"Comprar ahora\"\n  ELSE\n    SET @banner = \"<span style='color:#d84315'>Summer Sale:</span> up to 25% off\"\n    SET @cta = \"Shop now >>\"\n  ENDIF\n]%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@banner)=%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=RedirectTo(@link)=%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@discount)=%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=Concat(\"Deal for \", ProperCase(@fn))=%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=IIF(Empty(@fn),\"Hello, friend\",Concat(\"Hello, \",@fn))=%%", "closed": true },
+  { "kind": "ampBlock", "text": "%%[ SET @tag = \"ひまわり\" ]%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@tag)=%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@cta)=%%", "closed": true },
+  { "kind": "system", "text": "%%Member_Addr%%", "closed": true },
+  { "kind": "system", "text": "%%Member_City%%", "closed": true },
+  { "kind": "system", "text": "%%Member_Country%%", "closed": true },
+  { "kind": "system", "text": "%%unsub_center_url%%", "closed": true },
+  { "kind": "system", "text": "%%view_email_url%%", "closed": true },
+  { "kind": "system", "text": "%%_subscriberkey%%", "closed": true }
+]

@@ -1,0 +1,17 @@
+[
+  { "kind": "ampBlock", "text": "%%[\n  VAR @fn, @tier, @ctaUrl\n  SET @fn = AttributeValue(\"FirstName\")\n  IF Empty(@fn) THEN\n    SET @fn = \"friend\"\n  ENDIF\n  SET @tier = AttributeValue(\"Tier\")\n  IF @tier == \"gold\" THEN\n    SET @ctaUrl = \"https://www.brightwave.example.com/gold\"\n  ELSEIF @tier == \"silver\" THEN\n    SET @ctaUrl = \"https://www.brightwave.example.com/silver\"\n  ELSE\n    SET @ctaUrl = \"https://www.brightwave.example.com/start\"\n  ENDIF\n]%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "system", "text": "%%view_email_url%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@fn)=%%", "closed": true },
+  { "kind": "token", "text": "%%emailaddr%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "mso", "text": "<!--[if mso]>\n      <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td bgcolor=\"#0b5fff\" style=\"padding:12px 24px;\">\n        <a href=\"%%=RedirectTo(@ctaUrl)=%%\" style=\"color:#ffffff;font-family:Arial,sans-serif;\">Get started, %%FirstName%%</a>\n      </td></tr></table>\n      <![endif]-->", "closed": true },
+  { "kind": "system", "text": "%%Member_Busname%%", "closed": true },
+  { "kind": "system", "text": "%%Member_Addr%%", "closed": true },
+  { "kind": "system", "text": "%%Member_City%%", "closed": true },
+  { "kind": "system", "text": "%%Member_State%%", "closed": true },
+  { "kind": "system", "text": "%%Member_PostalCode%%", "closed": true },
+  { "kind": "system", "text": "%%unsub_center_url%%", "closed": true },
+  { "kind": "system", "text": "%%profile_center_url%%", "closed": true },
+  { "kind": "system", "text": "%%_subscriberkey%%", "closed": true }
+]

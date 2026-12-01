@@ -1,0 +1,213 @@
+import { z } from "zod";
+
+/** Maximum pasted HTML size in bytes (SPEC FR-01, Appendix B). */
+export const MAX_HTML_BYTES = 2 * 1024 * 1024;
+
+export const SeveritySchema = z.enum(["blocker", "warning", "info"]);
+export const SourceSchema = z.enum(["rule", "llm"]);
+export const ConfidenceSchema = z.enum(["high", "medium", "low"]);
+export const CategorySchema = z.enum([
+  "link",
+  "utm",
+  "token",
+  "subject",
+  "preheader",
+  "image",
+  "compliance",
+  "content",
+  "accessibility",
+  "spam",
+]);
+export const StageNameSchema = z.enum(["parse", "static", "links", "llm", "verdict"]);
+
+export type Severity = z.infer<typeof SeveritySchema>;
+export type Source = z.infer<typeof SourceSchema>;
+export type Confidence = z.infer<typeof ConfidenceSchema>;
+export type Category = z.infer<typeof CategorySchema>;
+export type StageName = z.infer<typeof StageNameSchema>;
+
+/** Character offsets into the ORIGINAL html; end is exclusive. */
+export const SpanSchema = z
+  .object({
+    start: z.number().int().nonnegative(),
+    end: z.number().int().nonnegative(),
+  })
+  .refine((s) => s.end >= s.start, { message: "span end must not be before start" });
+export type Span = z.infer<typeof SpanSchema>;
+
+export const FindingSchema = z
+  .object({
+    id: z.string().min(1),
+    ruleId: z.string().min(1),
+    category: CategorySchema,
+    severity: SeveritySchema,
+    source: SourceSchema,
+    confidence: ConfidenceSchema.optional(),
+    span: SpanSchema,
+    message: z.string().min(1),
+    evidence: z.record(z.string(), z.unknown()).optional(),
+    patchIds: z.array(z.string()),
+    status: z.enum(["open", "resolved", "overridden"]),
+  })
+  .superRefine((f, ctx) => {
+    if (f.source === "llm" && f.confidence === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["confidence"],
+        message: "llm findings need confidence",
+      });
+    }
+    if (f.source === "rule" && f.confidence !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["confidence"],
+        message: "rule findings carry no confidence",
+      });
+    }
+    if (f.source === "llm" && f.severity === "blocker") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["severity"],
+        message: "llm findings are capped at warning",
+      });
+    }
+  });
+export type Finding = z.infer<typeof FindingSchema>;
+
+export const PatchStatusSchema = z.enum(["proposed", "applied", "dismissed", "stale"]);
+export type PatchStatus = z.infer<typeof PatchStatusSchema>;
+
+/**
+ * An exact text edit against the ORIGINAL html. `expected` is the original text at
+ * [start, end) when the patch was proposed; it lets the engine detect drift.
+ */
+export const PatchSchema = z
+  .object({
+    id: z.string().min(1),
+    findingId: z.string().min(1),
+    start: z.number().int().nonnegative(),
+    end: z.number().int().nonnegative(),
+    expected: z.string(),
+    replacement: z.string(),
+    reason: z.string().min(1),
+    risk: z.enum(["low", "medium", "high"]),
+    origin: SourceSchema,
+    state: PatchStatusSchema,
+    note: z.string().optional(),
+  })
+  .refine((p) => p.end >= p.start, { message: "patch end must not be before start" });
+export type Patch = z.infer<typeof PatchSchema>;
+
+export const OverrideSchema = z.object({
+  findingId: z.string().min(1),
+  note: z.string().trim().min(1),
+  at: z.string(),
+});
+export type Override = z.infer<typeof OverrideSchema>;
+
+export const LinkResultSchema = z.object({
+  url: z.string(),
+  resolvedUrl: z.string().optional(),
+  state: z.enum(["ok", "ok-redirect", "broken", "unverified"]),
+  status: z.number().int().optional(),
+  chain: z.array(z.string()),
+  domainChanged: z.boolean(),
+  httpsDowngrade: z.boolean(),
+  landing: z
+    .object({
+      title: z.string().optional(),
+      h1: z.string().optional(),
+      excerpt: z.string().optional(),
+      soft404: z.boolean(),
+    })
+    .optional(),
+  unverifiedReason: z.enum(["bot-protection", "timeout", "tokenized"]).optional(),
+});
+export type LinkResult = z.infer<typeof LinkResultSchema>;
+
+export const StageStateSchema = z.object({
+  state: z.enum(["pending", "running", "done", "skipped", "failed"]),
+  progress: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
+  ms: z.number().optional(),
+});
+export type StageState = z.infer<typeof StageStateSchema>;
+
+export const VerdictSchema = z.object({
+  result: z.enum(["go", "no-go"]),
+  openBlockers: z.array(z.string()),
+  byCategory: z.partialRecord(
+    CategorySchema,
+    z.object({
+      pass: z.number().int().nonnegative(),
+      warn: z.number().int().nonnegative(),
+      fail: z.number().int().nonnegative(),
+    }),
+  ),
+});
+export type Verdict = z.infer<typeof VerdictSchema>;
+
+const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
+
+export const HtmlInputSchema = z
+  .string()
+  .min(1, "Paste the email HTML to check.")
+  .refine((s) => utf8Length(s) <= MAX_HTML_BYTES, { message: "HTML is larger than 2 MB" });
+
+export const AnalysisInputSchema = z.object({
+  html: HtmlInputSchema,
+  subject: z.string().optional(),
+  preheader: z.string().optional(),
+  profile: z.literal("sfmc"),
+  llmEnabled: z.boolean(),
+});
+export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
+
+export const AnalysisSchema = z.object({
+  id: z.string().min(1),
+  createdAt: z.string(),
+  input: AnalysisInputSchema,
+  stages: z.record(StageNameSchema, StageStateSchema),
+  findings: z.array(FindingSchema),
+  links: z.array(LinkResultSchema),
+  patches: z.array(PatchSchema),
+  overrides: z.array(OverrideSchema),
+  verdict: VerdictSchema,
+  currentHtml: z.string(),
+});
+export type Analysis = z.infer<typeof AnalysisSchema>;
+
+// ---- API payloads (SPEC section 6) ----
+
+export const CreateAnalysisRequestSchema = z.object({
+  html: HtmlInputSchema,
+  subject: z.string().optional(),
+  preheader: z.string().optional(),
+  profile: z.literal("sfmc").default("sfmc"),
+  llm: z.boolean().default(false),
+});
+export type CreateAnalysisRequest = z.infer<typeof CreateAnalysisRequestSchema>;
+
+export const OverrideRequestSchema = z.object({ note: z.string().trim().min(1) });
+export const ApplyPatchesRequestSchema = z.object({ patchIds: z.array(z.string().min(1)).min(1) });
+
+export const ApiErrorSchema = z.object({
+  error: z.enum(["invalid_input", "not_found", "patch_conflict", "too_large", "llm_budget"]),
+  fields: z.array(z.string()).optional(),
+  conflictsWith: z.array(z.string()).optional(),
+  limitBytes: z.number().optional(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+// ---- Streaming events ----
+
+export const StreamEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("stage"),
+    data: StageStateSchema.extend({ name: StageNameSchema }),
+  }),
+  z.object({ type: z.literal("findings"), data: z.object({ findings: z.array(FindingSchema) }) }),
+  z.object({ type: z.literal("link"), data: LinkResultSchema }),
+  z.object({ type: z.literal("verdict"), data: VerdictSchema }),
+  z.object({ type: z.literal("complete"), data: z.object({ elapsedMs: z.number() }) }),
+]);
+export type StreamEvent = z.infer<typeof StreamEventSchema>;

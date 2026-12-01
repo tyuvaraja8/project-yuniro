@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--[if gte mso 9]>
+<xml>
+  <o:OfficeDocumentSettings>
+    <o:AllowPNG/>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+  </o:OfficeDocumentSettings>
+</xml>
+<![endif]-->
+<title>Your Northpier order</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; }
+  .items td { border-bottom: 1px solid #dddddd; }
+  @media screen and (max-width: 480px) {
+    .wrap { width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+%%[
+  VAR @fn, @orderId, @rows, @rowCount, @i, @row, @name, @qty, @note, @quote, @apos, @trackUrl, @html
+  SET @fn = AttributeValue("FirstName")
+  SET @orderId = AttributeValue("OrderId")
+  SET @trackUrl = Concat("https://www.northpier.example.com/track?o=", @orderId)
+  SET @note = "<b>Fragile</b> items ship in 2 > days & arrive in < 5 days"
+  SET @quote = 'The courier said "leave at door"'
+  SET @apos = "Don't forget your order number"
+  SET @rows = LookupRows("OrderLines", "OrderId", @orderId)
+  SET @rowCount = RowCount(@rows)
+  SET @html = ""
+  IF @rowCount > 0 THEN
+    FOR @i = 1 TO @rowCount DO
+      SET @row = Row(@rows, @i)
+      SET @name = Field(@row, "ItemName")
+      SET @qty = Field(@row, "Qty")
+      SET @html = Concat(@html, "<tr><td>", @name, "</td><td align='right'>", @qty, "</td></tr>")
+    NEXT @i
+  ELSEIF @rowCount == 0 THEN
+    SET @html = "<tr><td colspan=""2"">No items found</td></tr>"
+  ENDIF
+]%%
+<div style="display:none;max-height:0;overflow:hidden;">Order %%=v(@orderId)=%% is confirmed and on its way.</div>
+<!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
+<table role="presentation" class="wrap" width="600" align="center" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+  <tr>
+    <td style="padding:24px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#333333;">
+      <h2 style="margin:0 0 12px 0;">Thanks, %%=IIF(Empty(@fn),"there",@fn)=%%!</h2>
+      <p style="margin:0 0 12px 0;">Order <strong>#%%=v(@orderId)=%%</strong> for %%=ProperCase(AttributeValue("LastName"))=%% household is confirmed.</p>
+      <table class="items" role="presentation" width="100%" cellpadding="6" cellspacing="0" border="0">
+        <tr><td><b>Item</b></td><td align="right"><b>Qty</b></td></tr>
+        %%=v(@html)=%%
+      </table>
+      <p style="margin:16px 0;">Order total: %%=Format(AttributeValue("OrderTotal"),"C2")=%%</p>
+      <p style="margin:16px 0;color:#555555;">%%=v(@note)=%%</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:0 24px 24px 24px;">
+      <a href="%%=RedirectTo(@trackUrl)=%%" style="background-color:#e8590c;color:#ffffff;font-family:Helvetica,Arial,sans-serif;padding:12px 28px;text-decoration:none;display:inline-block;">Track your order</a>
+      <br><br>
+      <a href="%%=RedirectTo(Concat("https://www.northpier.example.com/help?o=", @orderId))=%%" style="color:#e8590c;font-family:Helvetica,Arial,sans-serif;font-size:13px;">Need help with order %%=Concat("#", @orderId)=%%?</a>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:16px 24px;background-color:#f1f1f1;font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:16px;color:#777777;">
+      Northpier Supply, 100 Example Way, Sampletown, ST 00000<br>
+      <a href="%%view_email_url%%" style="color:#777777;">View online</a> |
+      <a href="%%unsub_center_url%%" style="color:#777777;">Unsubscribe</a> |
+      <a href="%%subscription_center_url%%" style="color:#777777;">Manage subscriptions</a><br>
+      Sent %%xtmonth%%/%%xtday%%/%%xtyear%% to subscriber %%_subscriberkey%% (%%emailname_%%)
+    </td>
+  </tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+<img src="https://www.northpier.example.com/pixel.gif?j=%%=v(@orderId)=%%" width="1" height="1" border="0" alt="" style="display:block;">
+</body>
+</html>

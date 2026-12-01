@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# Fixtures are byte-exact test data (CRLF, multi-byte text): never normalize them.
+fixtures/** -text
+*.pdf binary

@@ -1,0 +1,14 @@
+[
+  { "kind": "ampBlock", "text": "%%[\n  VAR @fn, @resetToken, @resetUrl, @expiry\n  SET @fn = AttributeValue(\"FirstName\")\n  SET @resetToken = AttributeValue(\"ResetToken\")\n  SET @expiry = DateAdd(Now(), 2, \"H\")\n  IF NOT Empty(@resetToken) THEN\n    SET @resetUrl = Concat(\"https://www.lakeside.example.com/reset?t=\", @resetToken)\n    IF Empty(@fn) THEN\n      SET @fn = \"member\"\n    ENDIF\n  ELSE\n    SET @resetUrl = \"https://www.lakeside.example.com/help\"\n  ENDIF\n]%%", "closed": true },
+  { "kind": "mso", "text": "<!--[if (gte mso 9)|(IE)]><table width=\"600\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td><![endif]-->", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@fn)=%%", "closed": true },
+  { "kind": "token", "text": "%%emailaddr%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=FormatDate(@expiry,\"HH:mm\")=%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=RedirectTo(@resetUrl)=%%", "closed": true },
+  { "kind": "system", "text": "%%view_email_url%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "system", "text": "%%unsub_center_url%%", "closed": true },
+  { "kind": "system", "text": "%%profile_center_url%%", "closed": true },
+  { "kind": "mso", "text": "<!--[if (gte mso 9)|(IE)]></td></tr></table><![endif]-->", "closed": true },
+  { "kind": "system", "text": "%%_subscriberkey%%", "closed": true }
+]

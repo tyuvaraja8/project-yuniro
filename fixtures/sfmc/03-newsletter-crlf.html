@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Lettre de Marée — Édition d'été</title>
+<!--[if mso]>
+<style type="text/css">
+  body, table, td { font-family: Arial, sans-serif !important; }
+</style>
+<![endif]-->
+<style type="text/css">
+  body { margin: 0; padding: 0; background: #fafafa; }
+  .card { background: #ffffff; border: 1px solid #e5e5e5; }
+  @media only screen and (max-width: 520px) {
+    .card { width: 100% !important; }
+    .hide-mobile { display: none !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;">
+<!-- Segment note: %%FirstName%% is populated from the Subscribers list -->
+%%[ SET @issue = "Nº 42 — été 🌞" ]%%
+%%[
+  VAR @fn, @greeting
+  SET @fn = AttributeValue("FirstName")
+  IF Empty(@fn) THEN
+    SET @greeting = "Chère lectrice, cher lecteur 🎉"
+  ELSE
+    SET @greeting = Concat("Bonjour ", @fn, " ☕")
+  ENDIF
+]%%
+<span style="display:none;max-height:0;overflow:hidden;">Édition %%=v(@issue)=%% : récoltes, recettes et café crème.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <table role="presentation" class="card" width="520" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td align="center" style="padding:24px;font-family:Georgia,serif;font-size:24px;color:#14365d;">La Lettre de Marée<br>
+            <span style="font-size:14px;color:#888888;">ニュースレター — 新着情報</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0 24px 16px 24px;font-family:Georgia,serif;font-size:16px;line-height:24px;color:#333333;">
+            <p>%%=v(@greeting)=%%</p>
+            <p>Voici les nouveautés de la semaine, sélectionnées pour vous, %%FirstName%% : pâtisserie, thé vert 緑茶 et plus.</p>
+            <p>Café crème à 3,50 € — résumé en 日本語: 今週のおすすめ。</p>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:8px 24px 24px 24px;">
+            <!--[if !mso]><!-->
+            <a href="https://www.maree.example.com/ete" style="display:inline-block;padding:12px 24px;background:#14365d;color:#ffffff;font-family:Georgia,serif;border-radius:4px;text-decoration:none;">Découvrir l'édition</a>
+            <!--<![endif]-->
+            <!--[if mso]>
+            <a href="%%=RedirectTo(@summerUrl)=%%" style="font-family:Georgia,serif;color:#14365d;">Découvrir l'édition</a>
+            <![endif]-->
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:16px 24px;background:#f0f0f0;font-family:Arial,sans-serif;font-size:11px;line-height:16px;color:#777777;" align="center">
+            Maree Éditions, 5 Rue de l'Exemple, 00000 Ville-Test, France<br>
+            <a href="%%view_email_url%%" style="color:#777777;">Voir dans le navigateur</a> ·
+            <a href="%%unsub_center_url%%" style="color:#777777;">Se désabonner</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<img src="https://www.maree.example.com/o.gif?id=%%=v(@issue)=%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>

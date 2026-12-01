@@ -1,0 +1,59 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<HTML lang="en">
+<HEAD>
+<META CHARSET=utf-8>
+<META NAME=viewport CONTENT='width=device-width, initial-scale=1'>
+<TITLE>Reset your Lakeside password</TITLE>
+<STYLE TYPE="text/css">
+  BODY { margin: 0; padding: 0; background-color: #eef2f5; }
+  .btn:hover { background-color: #0a4f9c !important; }
+  @media only screen and (max-width: 480px) {
+    .shell { width: 100% !important; }
+  }
+</STYLE>
+</HEAD>
+<BODY BGCOLOR=#eef2f5 STYLE='margin:0;padding:0;'>
+%%[
+  VAR @fn, @resetToken, @resetUrl, @expiry
+  SET @fn = AttributeValue("FirstName")
+  SET @resetToken = AttributeValue("ResetToken")
+  SET @expiry = DateAdd(Now(), 2, "H")
+  IF NOT Empty(@resetToken) THEN
+    SET @resetUrl = Concat("https://www.lakeside.example.com/reset?t=", @resetToken)
+    IF Empty(@fn) THEN
+      SET @fn = "member"
+    ENDIF
+  ELSE
+    SET @resetUrl = "https://www.lakeside.example.com/help"
+  ENDIF
+]%%
+<SPAN STYLE='display:none;max-height:0;overflow:hidden;'>Use this link within 2 hours to choose a new password.</SPAN>
+<!--[if (gte mso 9)|(IE)]><table width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<TABLE CLASS=shell WIDTH=600 ALIGN=center CELLPADDING=0 CELLSPACING=0 BORDER='0' STYLE='background-color:#ffffff;max-width:600px;'>
+  <TR>
+    <TD ALIGN=center STYLE='padding:20px;font-family:Tahoma,sans-serif;font-size:20px;color:#0a4f9c;'>
+      <A HREF=https://www.lakeside.example.com/ STYLE='color:#0a4f9c;text-decoration:none;'>Lakeside</A>
+    </TD>
+  </TR>
+  <TR>
+    <TD STYLE='padding:0 28px 20px 28px;font-family:Tahoma,sans-serif;font-size:15px;line-height:22px;color:#222222;'>
+      <P>Hi %%=v(@fn)=%%,</P>
+      <P>We received a request to reset the password for <B>%%emailaddr%%</B>. This link expires at %%=FormatDate(@expiry,"HH:mm")=%% UTC.</P>
+      <P ALIGN=center>
+        <A CLASS=btn HREF='%%=RedirectTo(@resetUrl)=%%' STYLE='display:inline-block;padding:12px 26px;background-color:#0a64c8;color:#ffffff;text-decoration:none;'>Reset password</A>
+      </P>
+      <P>If you did not ask for this, ignore this email or <A HREF=%%view_email_url%%>view it online</A>.</P>
+    </TD>
+  </TR>
+  <TR>
+    <TD ALIGN=center STYLE='padding:14px;background-color:#dde6ee;font-family:Tahoma,sans-serif;font-size:11px;color:#556677;'>
+      <IMG SRC='https://www.lakeside.example.com/img/lock.png' WIDTH=16 HEIGHT=16 ALT='Secure for %%FirstName%%' STYLE='vertical-align:middle;'>
+      Lakeside Credit Union, 1 Sample Plaza, Exampleville, EX 00000<BR>
+      <A HREF=%%unsub_center_url%% STYLE='color:#556677;'>Unsubscribe</A> | <A HREF='%%profile_center_url%%' STYLE='color:#556677;'>Preferences</A>
+    </TD>
+  </TR>
+</TABLE>
+<!--[if (gte mso 9)|(IE)]></td></tr></table><![endif]-->
+<IMG SRC='https://www.lakeside.example.com/px.gif?s=%%_subscriberkey%%' WIDTH=1 HEIGHT=1 ALT='' STYLE='display:block;'>
+</BODY>
+</HTML>

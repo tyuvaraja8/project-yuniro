@@ -1,0 +1,11 @@
+[
+  { "kind": "mso", "text": "<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/></o:OfficeDocumentSettings></xml><![endif]-->", "closed": true },
+  { "kind": "ampBlock", "text": "%%[ SET @fn = AttributeValue(\"FirstName\") IF Empty(@fn) THEN SET @fn = \"friend\" ENDIF ]%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "system", "text": "%%view_email_url%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@fn)=%%", "closed": true },
+  { "kind": "ampBlock", "text": "%%[ SET @promoCode = \"CINDER20\"", "closed": false },
+  { "kind": "inlineAmp", "text": "%%=IIF(Empty(@fn),\"there\",@fn)", "closed": false },
+  { "kind": "system", "text": "%%unsub_center_url%%", "closed": true },
+  { "kind": "system", "text": "%%_subscriberkey%%", "closed": true }
+]

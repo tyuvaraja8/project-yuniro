@@ -1,0 +1,15 @@
+[
+  { "kind": "mso", "text": "<!--[if mso]>\r\n<style type=\"text/css\">\r\n  body, table, td { font-family: Arial, sans-serif !important; }\r\n</style>\r\n<![endif]-->", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "ampBlock", "text": "%%[ SET @issue = \"Nº 42 — été 🌞\" ]%%", "closed": true },
+  { "kind": "ampBlock", "text": "%%[\r\n  VAR @fn, @greeting\r\n  SET @fn = AttributeValue(\"FirstName\")\r\n  IF Empty(@fn) THEN\r\n    SET @greeting = \"Chère lectrice, cher lecteur 🎉\"\r\n  ELSE\r\n    SET @greeting = Concat(\"Bonjour \", @fn, \" ☕\")\r\n  ENDIF\r\n]%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@issue)=%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@greeting)=%%", "closed": true },
+  { "kind": "token", "text": "%%FirstName%%", "closed": true },
+  { "kind": "mso", "text": "<!--[if !mso]><!-->", "closed": true },
+  { "kind": "mso", "text": "<!--<![endif]-->", "closed": true },
+  { "kind": "mso", "text": "<!--[if mso]>\r\n            <a href=\"%%=RedirectTo(@summerUrl)=%%\" style=\"font-family:Georgia,serif;color:#14365d;\">Découvrir l'édition</a>\r\n            <![endif]-->", "closed": true },
+  { "kind": "system", "text": "%%view_email_url%%", "closed": true },
+  { "kind": "system", "text": "%%unsub_center_url%%", "closed": true },
+  { "kind": "inlineAmp", "text": "%%=v(@issue)=%%", "closed": true }
+]

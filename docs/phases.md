@@ -4,9 +4,11 @@ Rule: build the engine and the raw data page first. Polished UI after. LLM last.
 Update checkboxes as work lands. `/finish-task` does this for you.
 
 ## Phase 1: demo
-- [ ] **S1 Scaffold**: npm workspaces, TypeScript, vitest, lint/format, `npm run check`, folder layout from CLAUDE.md. Resolve S1 rows in decisions.md.
-- [ ] **S2 Schema + parser**: zod schemas (Finding, Patch, Analysis). Parser with exact offsets for links, images, text blocks, subject/preheader; protected regions for AMPscript, tokens, mso conditionals. Tests prove offsets round-trip.
-- [ ] **S3 Patch model**: apply, conflict detection, revalidate, undo. Golden tests: AMPscript and conditionals byte-identical after unrelated patches.
+Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 = M4 API, S9-S10 = M5 screens, S11-S12 = M6 LLM and ship. All SPEC section 8 rule IDs (including Phase 2 ones) are built in M2 (owner decision). No undo (SPEC section 19).
+
+- [x] **S1 Scaffold**: npm workspaces, TypeScript, vitest, lint/format, `npm run check`, folder layout from CLAUDE.md. Resolve S1 rows in decisions.md. _(done in M1; server and UI framework rows stay open until M4/M5)_
+- [x] **S2 Schema + parser**: zod schemas (Finding, Patch, Analysis). Parser with exact offsets for links, images, text blocks, headings, tables; protected regions for AMPscript, tokens, mso conditionals. Tests prove offsets round-trip. _(subject/preheader are inputs, not parsed from HTML; unterminated-attribute-quote detection is open, see decisions.md)_
+- [x] **S3 Patch model**: apply, conflict detection, revalidate (stale). Golden, property and AC-4 tests: AMPscript and conditionals byte-identical. _(no undo)_
 - [ ] **S4 Deterministic checks (batch 1)**: SFMC profile; links (format rule, exempt list, empty/placeholder/http/staging/whitespace, suspicious flags); UTMs; tokens + fallbacks; subject/preheader; alt text; unsubscribe. Fixtures for pass / fail / edge / not-provided.
 - [ ] **S5 Network checks**: HEAD-then-GET, redirect chain, https downgrade, landing capture, soft-404, cache, concurrency/politeness, `unverified` states. Mock network in tests.
 - [ ] **S6 Verdict + overrides**: go/no-go, blast-radius ranking, category breakdown, override with note, live recalculation.

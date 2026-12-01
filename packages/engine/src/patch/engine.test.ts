@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import { findProtectedRegions } from "../parser/protected.js";
+import { sfmcProfile } from "../profiles/sfmc.js";
+import {
+  applyPatches,
+  createPatchState,
+  currentToOriginal,
+  dismissPatch,
+  makePatch,
+  originalToCurrent,
+  type PatchState,
+} from "./engine.js";
+
+type Edit = [id: string, start: number, end: number, replacement: string];
+
+const mk = (html: string, edits: Edit[]): PatchState =>
+  createPatchState(
+    html,
+    findProtectedRegions(html, sfmcProfile),
+    edits.map(([id, start, end, replacement]) =>
+      makePatch(html, {
+        id,
+        findingId: `f-${id}`,
+        start,
+        end,
+        replacement,
+        reason: "test",
+        risk: "low",
+        origin: "rule",
+      }),
+    ),
+  );
+
+describe("makePatch", () => {
+  it("records the original text at the span as `expected`", () => {
+    const p = makePatch("hello world", {
+      id: "a",
+      findingId: "f",
+      start: 6,
+      end: 11,
+      replacement: "there",
+      reason: "r",
+      risk: "low",
+      origin: "rule",
+    });
+    expect(p.expected).toBe("world");
+    expect(p.state).toBe("proposed");
+  });
+});
+
+describe("applyPatches: golden", () => {
+  const html = '<a href="https://example.com/x ">Hi</a> %%FirstName%% <p>end</p>';
+
+  it("applies one patch as an exact splice and marks it applied", () => {
+    const start = html.indexOf(" ", html.indexOf("/x") + 2);
+    const s = mk(html, [["trim", start, start + 1, ""]]);
+    const r = applyPatches(s, ["trim"]);
+    expect(r.state.current).toBe('<a href="https://example.com/x">Hi</a> %%FirstName%% <p>end</p>');
+    expect(r.state.original).toBe(html);
+    expect(r.applied.map((p) => p.id)).toEqual(["trim"]);
+    expect(r.rejected).toEqual([]);
+    expect(r.state.patches.find((p) => p.id === "trim")?.state).toBe("applied");
+  });
+
+  it("does not mutate the previous state (immutable)", () => {
+    const s = mk(html, [["a", 0, 2, "<b"]]);
+    const r = applyPatches(s, ["a"]);
+    expect(s.current).toBe(html);
+    expect(s.patches[0]?.state).toBe("proposed");
+    expect(r.state).not.toBe(s);
+  });
+
+  it("applies several selected patches in descending offset order, re-anchoring once", () => {
+    const s = mk("AAA BBB CCC", [
+      ["a", 0, 3, "a"],
+      ["b", 4, 7, "bbbbb"],
+      ["c", 8, 11, ""],
+    ]);
+    const r = applyPatches(s, ["a", "b", "c"]);
+    expect(r.state.current).toBe("a bbbbb ");
+    expect(r.state.applied.map((p) => p.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("apply-all equals applying one at a time", () => {
+    const edits: Edit[] = [
+      ["a", 0, 3, "xx"],
+      ["b", 4, 7, "yyyyyy"],
+      ["c", 8, 11, "z"],
+    ];
+    const all = applyPatches(mk("AAA BBB CCC", edits), ["a", "b", "c"]).state.current;
+    let s = mk("AAA BBB CCC", edits);
+    for (const id of ["c", "a", "b"]) s = applyPatches(s, [id]).state;
+    expect(s.current).toBe(all);
+  });
+});
+
+describe("applyPatches: conflicts", () => {
+  it("rejects a patch that overlaps another selected patch and names the conflict", () => {
+    const s = mk("0123456789", [
+      ["a", 2, 6, "X"],
+      ["b", 4, 8, "Y"],
+    ]);
+    const r = applyPatches(s, ["a", "b"]);
+    expect(r.applied.map((p) => p.id)).toEqual(["a"]);
+    expect(r.rejected).toEqual([{ patchId: "b", reason: "overlap", conflictsWith: ["a"] }]);
+    expect(r.state.current).toBe("01X6789");
+  });
+
+  it("marks a proposed patch stale when an applied patch overlaps it", () => {
+    const s = mk("0123456789", [
+      ["a", 2, 6, "X"],
+      ["b", 5, 9, "Y"],
+      ["c", 8, 10, "Z"],
+    ]);
+    const r = applyPatches(s, ["a"]);
+    const byId = Object.fromEntries(r.state.patches.map((p) => [p.id, p.state]));
+    expect(byId).toEqual({ a: "applied", b: "stale", c: "proposed" });
+    expect(r.state.patches.find((p) => p.id === "b")?.note).toMatch(/overlap/i);
+  });
+
+  it("treats two insertions at the same point as a conflict", () => {
+    const s = mk("abc", [
+      ["a", 1, 1, "X"],
+      ["b", 1, 1, "Y"],
+    ]);
+    const r = applyPatches(s, ["a", "b"]);
+    expect(r.rejected.map((x) => x.reason)).toEqual(["overlap"]);
+  });
+
+  it("allows touching edits (end of one equals start of the next)", () => {
+    const s = mk("abcdef", [
+      ["a", 0, 3, "X"],
+      ["b", 3, 6, "Y"],
+    ]);
+    expect(applyPatches(s, ["a", "b"]).state.current).toBe("XY");
+  });
+
+  it("cannot apply the same patch twice or apply a dismissed one", () => {
+    const s = mk("abc", [
+      ["a", 0, 1, "X"],
+      ["d", 2, 3, "Z"],
+    ]);
+    const r1 = applyPatches(s, ["a"]);
+    expect(applyPatches(r1.state, ["a"]).rejected[0]?.reason).toBe("not-proposed");
+    const dismissed = dismissPatch(r1.state, "d");
+    expect(dismissed.patches.find((p) => p.id === "d")?.state).toBe("dismissed");
+    expect(dismissed.current).toBe("Xbc");
+    expect(applyPatches(dismissed, ["d"]).rejected[0]?.reason).toBe("not-proposed");
+  });
+
+  it("rejects unknown ids, out-of-range spans and drifted text", () => {
+    const base = mk("abc", [["a", 0, 1, "X"]]);
+    expect(applyPatches(base, ["nope"]).rejected[0]?.reason).toBe("unknown-patch");
+    const input = {
+      findingId: "f",
+      start: 0,
+      end: 1,
+      replacement: "X",
+      reason: "r",
+      risk: "low" as const,
+      origin: "rule" as const,
+    };
+    const bad = createPatchState(
+      "abc",
+      [],
+      [
+        { ...makePatch("abc", { id: "r", ...input }), end: 99 },
+        { ...makePatch("abc", { id: "m", ...input }), expected: "zzz" },
+      ],
+    );
+    const r = applyPatches(bad, ["r", "m"]);
+    expect(r.rejected.map((x) => x.reason)).toEqual(["out-of-range", "mismatch"]);
+    expect(r.state.current).toBe("abc");
+  });
+});
+
+describe("applyPatches: protected regions", () => {
+  const html =
+    'Hi %%FirstName%% <a href="%%=RedirectTo(@u)=%%">x</a>\n%%[ SET @a = 1 ]%%<!--[if mso]><p>m</p><![endif]-->';
+
+  it("rejects edits inside, straddling or truncating a protected region", () => {
+    const tok = html.indexOf("%%FirstName%%");
+    const set = html.indexOf("SET");
+    const m = html.indexOf("<p>m");
+    const s = mk(html, [
+      ["inside", tok + 2, tok + 4, "zz"],
+      ["straddle", tok - 2, tok + 5, "q"],
+      ["amp", set, set + 3, "GET"],
+      ["mso", m, m + 4, ""],
+      ["insertInside", tok + 5, tok + 5, "!"],
+    ]);
+    const r = applyPatches(s, ["inside", "straddle", "amp", "mso", "insertInside"]);
+    expect(r.applied).toEqual([]);
+    expect(r.rejected.every((x) => x.reason === "protected-region")).toBe(true);
+    expect(r.state.current).toBe(html);
+  });
+
+  it("allows a fix that targets exactly one region (e.g. adding a fallback)", () => {
+    const tok = html.indexOf("%%FirstName%%");
+    const fix =
+      '%%=IIF(Empty(AttributeValue("FirstName")), "there", AttributeValue("FirstName"))=%%';
+    const r = applyPatches(mk(html, [["fb", tok, tok + 13, fix]]), ["fb"]);
+    expect(r.state.current.startsWith(`Hi ${fix} `)).toBe(true);
+  });
+
+  it("allows edits that merely touch a region boundary", () => {
+    const tok = html.indexOf("%%FirstName%%");
+    const r = applyPatches(
+      mk(html, [
+        ["pre", tok - 1, tok, ""],
+        ["post", tok + 13, tok + 13, ","],
+      ]),
+      ["pre", "post"],
+    );
+    expect(r.rejected).toEqual([]);
+    expect(r.state.current.startsWith("Hi%%FirstName%%, ")).toBe(true);
+  });
+});
+
+describe("offset maps", () => {
+  it("maps original offsets to current offsets and back", () => {
+    const s0 = mk("AAA BBB CCC", [
+      ["a", 0, 3, "a"],
+      ["c", 8, 11, "cccc"],
+    ]);
+    const s = applyPatches(s0, ["a", "c"]).state;
+    expect(s.current).toBe("a BBB cccc");
+    expect(originalToCurrent(s, 4)).toBe(2);
+    expect(originalToCurrent(s, 7)).toBe(5);
+    expect(originalToCurrent(s, 1)).toBeNull(); // inside a replaced span
+    expect(currentToOriginal(s, 2)).toBe(4);
+    expect(currentToOriginal(s, 6)).toBe(8); // start boundary of the inserted text
+    expect(currentToOriginal(s, 7)).toBeNull(); // strictly inside inserted text
+    expect(currentToOriginal(s, 5)).toBe(7);
+  });
+});

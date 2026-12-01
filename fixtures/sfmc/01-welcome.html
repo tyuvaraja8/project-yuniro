@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome to Brightwave</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #f4f4f4; }
+  table { border-collapse: collapse; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; }
+    .stack { display: block !important; width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @fn, @tier, @ctaUrl
+  SET @fn = AttributeValue("FirstName")
+  IF Empty(@fn) THEN
+    SET @fn = "friend"
+  ENDIF
+  SET @tier = AttributeValue("Tier")
+  IF @tier == "gold" THEN
+    SET @ctaUrl = "https://www.brightwave.example.com/gold"
+  ELSEIF @tier == "silver" THEN
+    SET @ctaUrl = "https://www.brightwave.example.com/silver"
+  ELSE
+    SET @ctaUrl = "https://www.brightwave.example.com/start"
+  ENDIF
+]%%
+<span style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">Welcome aboard, %%FirstName%%. Your first three steps are inside.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:12px;font-family:Arial,sans-serif;font-size:12px;color:#666666;">
+      Trouble viewing this email? <a href="%%view_email_url%%" style="color:#666666;">View in browser</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 0;">
+      <img src="https://www.brightwave.example.com/img/logo.png" width="180" height="48" alt="Brightwave" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:26px;">Hi %%=v(@fn)=%%, welcome!</h1>
+      <p style="margin:0 0 16px 0;">Thanks for joining. Your account email is %%emailaddr%%.</p>
+      <img src="https://www.brightwave.example.com/img/hero.jpg" width="536" height="240" alt="Hello %%FirstName%%" style="display:block;border:0;width:100%;">
+    </td>
+  </tr>
+  <tr>
+    <td height="20" style="font-size:0;line-height:0;"><img src="https://www.brightwave.example.com/img/spacer.gif" width="1" height="20" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:0 32px 24px 32px;">
+      <!--[if mso]>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#0b5fff" style="padding:12px 24px;">
+        <a href="%%=RedirectTo(@ctaUrl)=%%" style="color:#ffffff;font-family:Arial,sans-serif;">Get started, %%FirstName%%</a>
+      </td></tr></table>
+      <![endif]-->
+      <a href="https://www.brightwave.example.com/start" style="display:inline-block;background-color:#0b5fff;color:#ffffff;font-family:Arial,sans-serif;padding:12px 24px;text-decoration:none;">Get started</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px;background-color:#eeeeee;font-family:Arial,sans-serif;font-size:12px;line-height:18px;color:#666666;">
+      You received this because you signed up at brightwave.example.com.<br>
+      %%Member_Busname%%, %%Member_Addr%%, %%Member_City%%, %%Member_State%% %%Member_PostalCode%%<br>
+      <a href="%%unsub_center_url%%" style="color:#666666;">Unsubscribe</a> |
+      <a href="%%profile_center_url%%" style="color:#666666;">Update preferences</a>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+<img src="https://www.brightwave.example.com/open?sk=%%_subscriberkey%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>

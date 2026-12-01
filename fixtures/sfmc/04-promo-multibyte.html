@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Sunbeam Summer Sale ☀️</title>
+<style type="text/css">
+  body, table, td, a { -webkit-text-size-adjust: 100%; }
+  img { -ms-interpolation-mode: bicubic; border: 0; }
+  @media only screen and (max-width: 480px) {
+    .col { display: block !important; width: 100% !important; }
+    .pad { padding: 12px !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#fff8e1;">
+%%[
+  VAR @fn, @lang, @discount, @banner, @link, @cta
+  SET @fn = AttributeValue("FirstName")
+  SET @lang = AttributeValue("Lang")
+  SET @discount = Lookup("Promos", "Pct", "Code", "SUN25")
+  SET @link = "https://www.sunbeam.example.com/sale?utm_source=email&utm_medium=promo"
+  IF @lang == "ja" THEN
+    SET @banner = "夏のセール：最大25％オフ ☀️"
+    SET @cta = "今すぐ見る"
+  ELSEIF @lang == "es" THEN
+    SET @banner = "¡Gran liquidación de verano! Ñandú & café"
+    SET @cta = "Comprar ahora"
+  ELSE
+    SET @banner = "<span style='color:#d84315'>Summer Sale:</span> up to 25% off"
+    SET @cta = "Shop now >>"
+  ENDIF
+]%%
+<span style="display:none;max-height:0;overflow:hidden;">%%=v(@banner)=%% — only until Sunday, %%FirstName%%!</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
+        <tr>
+          <td align="center" class="pad" style="padding:20px;font-family:Verdana,sans-serif;font-size:22px;color:#d84315;">
+            ☀️ Sunbeam Outfitters — Été · 夏 · Verano 🏖️
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:0;">
+            <a href="%%=RedirectTo(@link)=%%"><img src="https://www.sunbeam.example.com/img/summer-banner.jpg" width="600" height="260" alt="Hi %%FirstName%%, save %%=v(@discount)=%%% today" title="%%=Concat("Deal for ", ProperCase(@fn))=%%" style="display:block;"></a>
+          </td>
+        </tr>
+        <tr>
+          <td class="pad" style="padding:24px;font-family:Verdana,sans-serif;font-size:15px;line-height:22px;color:#333333;">
+            <h2 style="margin:0 0 12px 0;">%%=IIF(Empty(@fn),"Hello, friend",Concat("Hello, ",@fn))=%%</h2>
+            <p>Naïve shoppers wait; smart ones save. Crème brûlée candles from ¥1,200 / €9 / $10.</p>
+            <p>特別価格 — 送料無料 (Free shipping) 🚚. %%[ SET @tag = "ひまわり" ]%%Tag: %%=v(@tag)=%%</p>
+            <p style="text-align:center;"><a href="https://www.sunbeam.example.com/sale" style="display:inline-block;padding:12px 28px;background-color:#d84315;color:#ffffff;text-decoration:none;">%%=v(@cta)=%%</a></p>
+          </td>
+        </tr>
+        <tr>
+          <td height="16" style="font-size:0;line-height:0;"><img src="https://www.sunbeam.example.com/img/s.gif" width="1" height="16" alt="" style="display:block;"></td>
+        </tr>
+        <tr>
+          <td align="center" style="padding:16px;background-color:#ffe0b2;font-family:Verdana,sans-serif;font-size:11px;line-height:16px;color:#555555;">
+            Sunbeam Outfitters · %%Member_Addr%% · %%Member_City%%, %%Member_Country%%<br>
+            <a href="%%unsub_center_url%%" style="color:#555555;">配信停止 / Unsubscribe</a> ·
+            <a href="%%view_email_url%%" style="color:#555555;">View in browser</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<img src="https://www.sunbeam.example.com/t/open.gif?k=%%_subscriberkey%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>
