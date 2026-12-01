@@ -46,3 +46,13 @@ export function propose(
   if (options.fixes && options.fixes.length > 0) p.fixes = options.fixes;
   return p;
 }
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A case-insensitive, global regex for a literal phrase from a brand file (never a pattern). */
+export function phraseRegex(phrase: string): RegExp {
+  const p = phrase.trim();
+  const left = /^\w/.test(p) ? "\\b" : "";
+  const right = /\w$/.test(p) ? "\\b" : "";
+  return new RegExp(`${left}${escapeRegExp(p)}${right}`, "gi");
+}

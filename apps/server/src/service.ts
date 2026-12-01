@@ -13,6 +13,7 @@ import {
   type Analysis,
   type ApiError,
   type BrandConfig,
+  type BrandInfo,
   type CreateAnalysisRequest,
   type Finding,
   type LinkResult,
@@ -46,7 +47,10 @@ const notFound = (): ServiceError => new ServiceError(404, { error: "not_found" 
 export interface ServiceDeps {
   storage: Storage;
   checker: LinkChecker;
-  brand: BrandConfig;
+  /** One brand ruleset (the older way), or several by id with a default. */
+  brand?: BrandConfig;
+  brands?: Record<string, BrandConfig>;
+  defaultBrand?: string;
   /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
   advisory?: AdvisoryProvider;
   advisoryTimeoutMs?: number;
@@ -93,6 +97,7 @@ export interface AnalysisService {
   dismissPatch(id: string, patchId: string): Promise<Patch>;
   exportHtml(id: string): Promise<string>;
   health(): Health;
+  listBrands(): BrandInfo[];
 }
 
 const STAGES: StageName[] = ["parse", "static", "links", "llm", "verdict"];
@@ -105,7 +110,16 @@ const STILL_CHECKING = {
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export function createAnalysisService(deps: ServiceDeps): AnalysisService {
-  const { storage, checker, brand } = deps;
+  const { storage, checker } = deps;
+  const brands: Record<string, BrandConfig> =
+    deps.brands ?? (deps.brand ? { [deps.brand.brand]: deps.brand } : {});
+  const defaultBrandId = deps.defaultBrand ?? Object.keys(brands)[0];
+  if (defaultBrandId === undefined || brands[defaultBrandId] === undefined) {
+    throw new Error("The analysis service needs at least one brand, and the default must exist.");
+  }
+  /** The ruleset an analysis was started with (sessions from before brands carry none). */
+  const brandOf = (s: Session): BrandConfig =>
+    brands[s.input.brand ?? defaultBrandId] ?? (brands[defaultBrandId] as BrandConfig);
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? ((): string => randomBytes(16).toString("hex"));
   const log = deps.log ?? ((): void => undefined);
@@ -173,7 +187,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         html: s.input.html,
         ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
         ...(s.input.preheader !== undefined ? { preheader: s.input.preheader } : {}),
-        brand,
+        brand: brandOf(s),
         links: s.links,
       },
       {
@@ -231,7 +245,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         html: base.input.html,
         ...(base.input.subject !== undefined ? { subject: base.input.subject } : {}),
         ...(base.input.preheader !== undefined ? { preheader: base.input.preheader } : {}),
-        brand,
+        brand: brandOf(base),
       });
       if (checker.mode === "off" || requests.length === 0) {
         await setStage(id, "links", { state: "skipped", ms: 0 });
@@ -355,6 +369,10 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
 
   return {
     async create(request) {
+      const brandId = request.brand ?? defaultBrandId;
+      if (brands[brandId] === undefined) {
+        throw new ServiceError(400, { error: "invalid_input", fields: ["brand"] });
+      }
       const id = newId();
       const startedAt = now();
       const session: Session = {
@@ -362,6 +380,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         createdAt: new Date(startedAt).toISOString(),
         input: {
           html: request.html,
+          brand: brandId,
           ...(request.subject !== undefined ? { subject: request.subject } : {}),
           ...(request.preheader !== undefined ? { preheader: request.preheader } : {}),
           profile: "sfmc",
@@ -495,5 +514,10 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     },
 
     health: () => ({ version: VERSION, linkCheckMode: checker.mode, storageMode: storage.mode }),
+
+    listBrands: () =>
+      Object.keys(brands)
+        .sort()
+        .map((id) => ({ id, isDefault: id === defaultBrandId })),
   };
 }

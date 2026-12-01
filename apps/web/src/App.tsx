@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Api, Health } from "./api.js";
+import type { Api, BrandInfo, Health } from "./api.js";
 import { Banner } from "./components/Banner.js";
 import { Breakdown, Blockers, MarkedOk, Warnings } from "./components/Findings.js";
 import { AppliedChanges, ReviewQueue } from "./components/Fixes.js";
@@ -30,19 +30,23 @@ function InputPanel({
   api,
   busy,
   open,
+  brands,
   onAnalyze,
   onClear,
 }: {
   api: Api;
   busy: boolean;
   open: boolean;
-  onAnalyze(input: { html: string; subject?: string; preheader?: string }): void;
+  brands: BrandInfo[];
+  onAnalyze(input: { html: string; brand?: string; subject?: string; preheader?: string }): void;
   onClear(): void;
 }) {
   const [html, setHtml] = useState("");
   const [subject, setSubject] = useState("");
   const [preheader, setPreheader] = useState("");
+  const [brand, setBrand] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | undefined>();
+  const chosenBrand = brand ?? brands.find((b) => b.isDefault)?.id ?? brands[0]?.id;
 
   const submit = (): void => {
     if (html.trim() === "") {
@@ -52,6 +56,7 @@ function InputPanel({
     setProblem(undefined);
     onAnalyze({
       html,
+      ...(brands.length > 1 && chosenBrand ? { brand: chosenBrand } : {}),
       ...(subject.trim() !== "" ? { subject } : {}),
       ...(preheader.trim() !== "" ? { preheader } : {}),
     });
@@ -101,6 +106,23 @@ function InputPanel({
             onInput={(e) => setPreheader((e.target as HTMLInputElement).value)}
           />
         </label>
+        {brands.length > 1 && (
+          <label>
+            Brand ruleset
+            <select
+              id="brand"
+              value={chosenBrand}
+              onChange={(e) => setBrand((e.target as HTMLSelectElement).value)}
+            >
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.id}
+                  {b.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Platform
           <select id="profile" disabled aria-label="Platform profile">
@@ -147,6 +169,7 @@ function InputPanel({
 export function App({ api }: { api: Api }) {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [health, setHealth] = useState<Health | undefined>();
+  const [brands, setBrands] = useState<BrandInfo[]>([]);
   const session = useSession(api, route.id);
   const { state } = session;
 
@@ -158,6 +181,7 @@ export function App({ api }: { api: Api }) {
 
   useEffect(() => {
     api.health().then(setHealth, () => undefined);
+    api.brands().then(setBrands, () => undefined);
   }, [api]);
 
   // the address names the analysis: follow it when it changes (Back button, a pasted link)
@@ -242,6 +266,7 @@ export function App({ api }: { api: Api }) {
               api={api}
               busy={state.starting || state.busy}
               open={!analysis}
+              brands={brands}
               onAnalyze={(i) => void analyze(i)}
               onClear={() => {
                 session.reset();
@@ -258,6 +283,9 @@ export function App({ api }: { api: Api }) {
             {analysis && (
               <>
                 <Banner analysis={analysis} finished={state.finished} />
+                {analysis.input.brand && (
+                  <p class="muted brand-line">Brand ruleset: {analysis.input.brand}</p>
+                )}
                 <Summary analysis={analysis} />
                 <Progress analysis={analysis} {...(health ? { health } : {})} />
                 <Blockers analysis={analysis} patches={state.patches} actions={actions} />

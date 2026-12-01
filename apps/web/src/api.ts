@@ -30,8 +30,14 @@ export interface Sample {
   preheader?: string;
 }
 
+export interface BrandInfo {
+  id: string;
+  isDefault: boolean;
+}
+
 export interface CreateInput {
   html: string;
+  brand?: string;
   subject?: string;
   preheader?: string;
 }
@@ -87,6 +93,7 @@ export interface Api {
   apply(id: string, patchIds: string[]): Promise<ApplyOutcome>;
   dismiss(id: string, patchId: string): Promise<Patch>;
   health(): Promise<Health>;
+  brands(): Promise<BrandInfo[]>;
   sample(): Promise<Sample>;
   stream: OpenStream;
   streamUrl(id: string): string;
@@ -132,6 +139,7 @@ export function createApi(env: ApiEnv): Api {
     dismiss: (id, patchId) =>
       call(`/api/analyses/${id}/patches/${enc(patchId)}/dismiss`, { method: "POST" }),
     health: () => call("/api/health"),
+    brands: () => call("/api/brands"),
     sample: () => call("/sample.json"),
     stream: env.stream,
     streamUrl: (id) => `/api/analyses/${id}/events`,

@@ -10,6 +10,7 @@ const ID = "a".repeat(32);
 const roots: HTMLElement[] = [];
 
 afterEach(() => {
+  brandList = [{ id: "example-brand", isDefault: true }];
   for (const r of roots.splice(0)) {
     render(null, r);
     r.remove();
@@ -25,6 +26,10 @@ interface Fake {
   closed(): number;
   set(analysis: Analysis, patches?: PatchView[]): void;
 }
+
+let brandList: Array<{ id: string; isDefault: boolean }> = [
+  { id: "example-brand", isDefault: true },
+];
 
 function fake(
   initial: Analysis,
@@ -68,6 +73,7 @@ function fake(
       return queue[0]!;
     },
     health: async () => health,
+    brands: async () => brandList,
     sample: async () => ({ html: "<p>sample</p>", subject: "Sub", preheader: "Pre" }),
     stream: (_url, onMessage, onError) => {
       handler = onMessage;
@@ -620,5 +626,58 @@ describe("AI notes (review fixes)", () => {
     const root = mount(fake(analysis).api);
     await waitFor(() => root.querySelector(".summary"), "the summary");
     expect(root.querySelectorAll(".summary li")).toHaveLength(2);
+  });
+});
+
+describe("the brand picker", () => {
+  const type2 = (el: Element, value: string): void => {
+    (el as HTMLSelectElement).value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("is not shown when there is only one brand, and nothing about brands is sent", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    await flush(60);
+    expect(root.querySelector("#brand")).toBeNull();
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({ html: "<p>x</p>" });
+  });
+
+  it("is shown with several brands, starts on the default, and sends the chosen one", async () => {
+    brandList = [
+      { id: "example-brand", isDefault: true },
+      { id: "example-strict", isDefault: false },
+    ];
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    const select = await waitFor(
+      () => root.querySelector("#brand") as HTMLSelectElement | null,
+      "the picker",
+    );
+    expect([...select.options].map((o) => o.value)).toEqual(["example-brand", "example-strict"]);
+    expect(select.value).toBe("example-brand");
+    expect(root.querySelector("label[for=brand], label")!.textContent).toBeDefined();
+    type2(select, "example-strict");
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({
+      html: "<p>x</p>",
+      brand: "example-strict",
+    });
+  });
+
+  it("shows which brand an analysis used", async () => {
+    const analysis = makeAnalysis({
+      input: { html: "<p>x</p>", profile: "sfmc", llmEnabled: false, brand: "example-strict" },
+    });
+    const root = mount(fake(analysis).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(text(root)).toContain("Brand ruleset: example-strict");
   });
 });

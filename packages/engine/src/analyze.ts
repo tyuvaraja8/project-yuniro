@@ -167,7 +167,10 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   const notProvided: Array<"subject" | "preheader"> = [];
   if (blank(input.subject)) notProvided.push("subject");
   if (blank(input.preheader)) notProvided.push("preheader");
-  const computed = computeVerdict(findings, overrides, { notProvided });
+  const computed = computeVerdict(findings, overrides, {
+    notProvided,
+    disabledRules: brand.rules.disabled,
+  });
 
   const ranked = rankBlockers(findings, doc);
   // open blockers are listed in ranked order, so a viewer never has to rank anything itself

@@ -4,6 +4,8 @@ import { RULE_CATALOG } from "./catalog.js";
 import { stableId } from "./helpers.js";
 import type { Check, CheckContext, Proposal } from "./types.js";
 
+const SEVERITY_RANK = { info: 0, warning: 1, blocker: 2 } as const;
+
 export interface RunOptions {
   /**
    * Map a span in the text being checked back to ORIGINAL coordinates and return the original
@@ -67,7 +69,17 @@ export function runChecks(
         a.i - b.i,
     );
 
+  // brand rule controls: a disabled rule is silent; a lowered rule keeps its finding at the lower
+  // severity (it never goes up, and a proposal already below the target keeps its own severity)
+  const disabled = new Set(ctx.brand.rules.disabled);
+
   for (const { p } of ordered) {
+    if (disabled.has(p.ruleId)) continue;
+    const target = ctx.brand.rules.downgrade[p.ruleId];
+    const severity =
+      target !== undefined && SEVERITY_RANK[target] < SEVERITY_RANK[p.severity]
+        ? target
+        : p.severity;
     const info = RULE_CATALOG[p.ruleId];
     const anchored = options.anchor?.(p.span);
     const original = anchored?.span ?? p.span;
@@ -113,7 +125,7 @@ export function runChecks(
       id,
       ruleId: p.ruleId,
       category: info?.category ?? "content",
-      severity: p.severity,
+      severity,
       source: "rule",
       span: p.span,
       message: p.message,

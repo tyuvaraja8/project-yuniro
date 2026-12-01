@@ -232,9 +232,10 @@ export const textLegibilityCheck: Check = {
       if (!hasText(ctx, tag) || hidden(i)) return;
       const span = { start: tag.start, end: tag.end };
 
-      // font size: warn below 14px for body text; skip if an ancestor already warned
+      // font size: warn below the brand's minimum for body text; skip if an ancestor already warned
+      const minFont = ctx.brand.accessibility.minFontPx;
       const size = px(style.get("font-size"));
-      if (size !== undefined && size > 0 && size < 14) {
+      if (size !== undefined && size > 0 && size < minFont) {
         let ancestorFlagged = false;
         for (let j = parents[i] as number; j >= 0; j = parents[j] as number)
           if (flaggedSize.has(j)) ancestorFlagged = true;
@@ -244,7 +245,7 @@ export const textLegibilityCheck: Check = {
             propose(
               "A11Y-005",
               span,
-              `This text is ${Math.round(size * 10) / 10}px, which is hard to read on a phone. Use at least 14px for body text.`,
+              `This text is ${Math.round(size * 10) / 10}px, which is hard to read on a phone. Use at least ${minFont}px for body text.`,
               { evidence: { wcag: "AA", kind: "font-size", size, text: `font-size ${size}px` } },
             ),
           );
@@ -268,7 +269,9 @@ export const textLegibilityCheck: Check = {
       const weight = style.get("font-weight") ?? "";
       const bold = /^(bold|bolder)$/i.test(weight) || Number(weight) >= 600;
       const large = (fontPx ?? 0) >= 24 || ((fontPx ?? 0) >= 18.66 && bold);
-      const required = large ? 3 : 4.5;
+      const required = large
+        ? ctx.brand.accessibility.contrastLarge
+        : ctx.brand.accessibility.contrastNormal;
       if (ratio < required) {
         out.push(
           propose(

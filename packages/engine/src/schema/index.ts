@@ -164,8 +164,20 @@ export const HtmlInputSchema = z
   .min(1, "Paste the email HTML to check.")
   .refine((s) => utf8Length(s) <= MAX_HTML_BYTES, { message: "HTML is larger than 2 MB" });
 
+/** A brand file's id: its file name without .json. */
+export const BrandIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9._-]+$/, "a brand id is a plain file name");
+
+export const BrandInfoSchema = z.object({ id: BrandIdSchema, isDefault: z.boolean() });
+export type BrandInfo = z.infer<typeof BrandInfoSchema>;
+
 export const AnalysisInputSchema = z.object({
   html: HtmlInputSchema,
+  /** Which brand ruleset the checks used. */
+  brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
   profile: z.literal("sfmc"),
@@ -212,6 +224,8 @@ export type Analysis = z.infer<typeof AnalysisSchema>;
 
 export const CreateAnalysisRequestSchema = z.object({
   html: HtmlInputSchema,
+  /** A brand id from GET /api/brands; the server's default brand when left out. */
+  brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
   profile: z.literal("sfmc").default("sfmc"),

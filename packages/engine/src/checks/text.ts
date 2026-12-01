@@ -1,4 +1,4 @@
-import { propose } from "./helpers.js";
+import { phraseRegex, propose } from "./helpers.js";
 import type { Check, Proposal } from "./types.js";
 
 /** TXT-001: leftover placeholder text in the visible copy. */
@@ -21,7 +21,7 @@ export const leftoverTextCheck: Check = {
     const seen = new Set<number>();
     for (const block of ctx.doc.textBlocks) {
       const slice = html.slice(block.start, block.end);
-      for (const re of PATTERNS) {
+      for (const re of [...PATTERNS, ...ctx.brand.content.extraLeftoverPhrases.map(phraseRegex)]) {
         re.lastIndex = 0;
         for (const m of slice.matchAll(re)) {
           const start = block.start + (m.index ?? 0);

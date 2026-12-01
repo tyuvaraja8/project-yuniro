@@ -56,6 +56,8 @@ export const addressCheck: Check = {
     if (hasMemberString) return [];
     const text = ctx.doc.textBlocks.map((b) => b.text).join("\n");
     if (ADDRESS_PATTERNS.some((p) => p.test(text))) return [];
+    const lower = text.toLowerCase();
+    if (ctx.brand.compliance.addressPhrases.some((p) => lower.includes(p.toLowerCase()))) return [];
     return [
       propose(
         "CMP-002",

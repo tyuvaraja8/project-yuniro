@@ -1,0 +1,49 @@
+{
+  "brand": "example-strict",
+  "ownDomains": ["example.com"],
+  "utm": {
+    "required": ["utm_source", "utm_medium", "utm_campaign", "utm_content"],
+    "campaignPattern": "^[a-z0-9_]+$",
+    "allowlist": ["%%unsub_center_url%%", "%%view_email_url%%"]
+  },
+  "subject": {
+    "warnAt": 40,
+    "blockAt": 60
+  },
+  "preheader": {
+    "warnAt": 90
+  },
+  "compliance": {
+    "addressRequired": true,
+    "addressPhrases": []
+  },
+  "accessibility": {
+    "minFontPx": 16,
+    "contrastNormal": 7,
+    "contrastLarge": 4.5
+  },
+  "size": {
+    "warnKb": 70,
+    "clipKb": 95
+  },
+  "spam": {
+    "extraPhrases": ["flash sale"],
+    "allowedPhrases": [],
+    "imageOnlyWords": 30,
+    "linkDensity": {
+      "minLinks": 8,
+      "ratio": 0.2
+    }
+  },
+  "content": {
+    "extraLeftoverPhrases": ["[client name]"]
+  },
+  "rules": {
+    "disabled": [],
+    "downgrade": {}
+  },
+  "tokenDefaults": {
+    "FirstName": "there"
+  },
+  "tokenSampleValues": {}
+}
