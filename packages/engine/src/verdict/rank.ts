@@ -14,7 +14,11 @@ export interface RankedBlocker {
   reason: string;
 }
 
-const NEAR_TOP_FRACTION = 0.15;
+/**
+ * A token counts as "near the top" when it sits in one of the first visible text blocks of the
+ * body (the page title and anything in <head> do not count).
+ */
+const NEAR_TOP_TEXT_BLOCKS = 8;
 
 function styleMap(tag: Tag): Map<string, string> {
   const map = new Map<string, string>();
@@ -74,13 +78,20 @@ export function rankBlockers(findings: readonly Finding[], doc: ParsedDocument):
     (f) => f.source === "rule" && f.severity === "blocker" && f.status !== "overridden",
   );
   const cta = primaryCta(doc);
-  const nearTop = doc.html.length * NEAR_TOP_FRACTION;
+  const bodyStart = doc.tags.find((t) => t.name === "body")?.end ?? 0;
+  const topBlocks = doc.textBlocks
+    .filter((b) => b.start >= bodyStart)
+    .slice(0, NEAR_TOP_TEXT_BLOCKS);
   const counts = new Map<string, number>();
   for (const f of blockers) counts.set(f.ruleId, (counts.get(f.ruleId) ?? 0) + 1);
 
   const tierOf = (f: Finding): number => {
     if (cta && f.span.start >= cta.start && f.span.end <= cta.end) return 0;
-    if (f.ruleId.startsWith("TOK-") && f.span.start <= nearTop) return 1;
+    if (
+      f.ruleId.startsWith("TOK-") &&
+      topBlocks.some((b) => f.span.start >= b.start && f.span.end <= b.end)
+    )
+      return 1;
     return 2;
   };
 

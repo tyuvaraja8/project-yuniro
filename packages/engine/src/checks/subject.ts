@@ -109,7 +109,10 @@ export const preheaderCheck: Check = {
       const a = normalize(pre);
       const b = normalize(subject);
       const shortest = Math.min(a.length, b.length);
-      const repeats = a === b || (shortest >= 10 && (a.startsWith(b) || b.startsWith(a)));
+      let common = 0;
+      while (common < shortest && a[common] === b[common]) common++;
+      // equal, or opens by repeating most of the shorter text (a different ending still counts)
+      const repeats = a === b || (common >= 10 && common / shortest >= 0.6);
       if (repeats) {
         out.push(
           propose(

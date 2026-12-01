@@ -53,6 +53,7 @@ export function runChecks(
 
   const firstUnclosed = ctx.doc.regions.find((r) => !r.closed);
   const seen = new Map<string, number>();
+  const byEdit = new Map<string, Patch>();
   const findings: Finding[] = [];
   const patches: Patch[] = [];
 
@@ -92,6 +93,15 @@ export function runChecks(
       };
       if (violatesProtection(patch, ctx.doc.regions)) return;
       if (firstUnclosed && patch.start >= firstUnclosed.start) return;
+      // two findings proposing the identical edit share one patch, so applying everything
+      // never conflicts with itself
+      const key = `${patch.start}:${patch.end}:${patch.replacement}`;
+      const shared = byEdit.get(key);
+      if (shared) {
+        patchIds.push(shared.id);
+        return;
+      }
+      byEdit.set(key, patch);
       patches.push(patch);
       patchIds.push(patch.id);
     });

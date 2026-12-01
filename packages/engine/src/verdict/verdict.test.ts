@@ -200,6 +200,23 @@ describe("rankBlockers", () => {
     expect(ranked[0]!.reason).toMatch(/main button|primary/i);
   });
 
+  it("counts a token as near the top by its place among the first text blocks, not by file offset", () => {
+    const head = "<style>" + "p{color:#222}".repeat(400) + "</style>";
+    const longHtml =
+      "<html><head>" +
+      head +
+      "</head><body><p>Hi %%FirstName%%</p><p>two</p><p>three</p>" +
+      "<p>filler</p>".repeat(30) +
+      '<a href="https://www.example.com/a">One</a><img src="a.png"><img src="b.png"><img src="c.png"></body></html>';
+    const d2 = parse(longHtml, sfmcProfile);
+    const tokF = finding("TOK-001", "blocker", "token", longHtml.indexOf("%%FirstName%%"));
+    const imgs = ["a.png", "b.png", "c.png"].map((x) =>
+      finding("IMG-001", "blocker", "image", longHtml.indexOf(`<img src="${x}">`)),
+    );
+    const ranked = rankBlockers([...imgs, tokF], d2);
+    expect(ranked[0]!.finding.id).toBe(tokF.id);
+  });
+
   it("lists only open blockers: warnings, info, llm findings and overridden ones are left out", () => {
     const b = finding("CMP-001", "blocker", "compliance");
     const w = finding("LINK-004", "warning", "link");

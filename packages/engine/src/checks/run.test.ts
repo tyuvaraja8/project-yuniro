@@ -174,6 +174,35 @@ describe("runChecks", () => {
     expect(r.patches[0]!.start).toBeLessThan(doc.indexOf("%%["));
   });
 
+  it("shares one patch between findings that propose the identical edit (no self-conflict)", () => {
+    const html3 = '<a href="https://www.example.com/a">Shop</a>';
+    const dup: Check = {
+      name: "dup",
+      run(ctx) {
+        const l = ctx.doc.links[0]!;
+        const fix = {
+          start: l.href.valueEnd,
+          end: l.href.valueEnd,
+          replacement: "?x=1",
+          reason: "r",
+          risk: "low" as const,
+        };
+        return [
+          propose("LINK-006", { start: l.href.valueStart, end: l.href.valueEnd }, "one", {
+            fixes: [fix],
+          }),
+          propose("UTM-003", { start: l.href.valueStart, end: l.href.valueEnd }, "two", {
+            fixes: [fix],
+          }),
+        ];
+      },
+    };
+    const r = runChecks(ctxFor(html3), [dup]);
+    expect(r.findings).toHaveLength(2);
+    expect(r.patches).toHaveLength(1);
+    expect(r.findings[0]!.patchIds).toEqual(r.findings[1]!.patchIds);
+  });
+
   it("sorts findings by position then rule id regardless of check order", () => {
     const html2 =
       '<a href="https://www.example.com/a">a</a><a href="https://www.example.com/b">b</a>';

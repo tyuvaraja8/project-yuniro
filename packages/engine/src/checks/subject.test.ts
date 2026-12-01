@@ -112,6 +112,22 @@ describe("PRE-001: preheader", () => {
     ).toHaveLength(1);
   });
 
+  it("warns when it starts by repeating most of the subject, even with a different ending", () => {
+    const subject = "HUGE SALE!!! dont miss the biggest savings of the entire season";
+    expect(
+      withRule(run(subject, "HUGE SALE!!! dont miss the biggest savings, today only"), "PRE-001"),
+    ).toHaveLength(1);
+  });
+
+  it("does not warn when the two only share a short opening", () => {
+    expect(
+      withRule(
+        run("Spring sale starts now for everyone", "Spring arrivals have landed"),
+        "PRE-001",
+      ),
+    ).toEqual([]);
+  });
+
   it("passes a preheader that adds something new", () => {
     expect(
       withRule(run("Spring sale starts now", "Free shipping on orders over 50"), "PRE-001"),

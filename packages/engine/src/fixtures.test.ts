@@ -1,0 +1,220 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { analyze } from "./analyze.js";
+import { BrandConfigSchema } from "./config/brand.js";
+import { applyPatches } from "./patch/engine.js";
+import { LinkResultSchema, type Finding } from "./schema/index.js";
+
+const emails = new URL("../../../fixtures/emails/", import.meta.url);
+const read = (f: string) => readFileSync(new URL(f, emails), "utf8");
+const brand = BrandConfigSchema.parse(
+  JSON.parse(
+    readFileSync(new URL("../../../config/brands/example-brand.json", import.meta.url), "utf8"),
+  ),
+);
+
+interface Expected {
+  verdict: "go" | "no-go";
+  findings: Array<{ ruleId: string; severity: string; spanText: string }>;
+  notFlagged?: Array<{ spanText: string; ruleIds: string[] }>;
+}
+
+function load(name: string) {
+  const html = read(`${name}.html`);
+  const optional = (f: string) => {
+    try {
+      return read(f).replace(/\r?\n$/, "");
+    } catch {
+      return undefined;
+    }
+  };
+  const subject = optional(`${name}.subject.txt`);
+  const preheader = optional(`${name}.preheader.txt`);
+  const links = (JSON.parse(read(`${name}.links.json`)) as unknown[]).map((l) =>
+    LinkResultSchema.parse(l),
+  );
+  const expected = JSON.parse(read(`${name}.expected.json`)) as Expected;
+  return { html, subject, preheader, links, expected };
+}
+
+const run = (f: ReturnType<typeof load>) =>
+  analyze({
+    html: f.html,
+    brand,
+    links: f.links,
+    ...(f.subject !== undefined ? { subject: f.subject } : {}),
+    ...(f.preheader !== undefined ? { preheader: f.preheader } : {}),
+  });
+
+function occurrences(haystack: string, needle: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + 1))
+    out.push([i, i + needle.length]);
+  return out;
+}
+
+/** Does the finding point at (overlap) any occurrence of `text`? Field findings match on evidence. */
+function pointsAt(html: string, f: Finding, text: string): boolean {
+  const field = typeof f.evidence?.field === "string";
+  if (field || f.evidence?.reason === "missing") {
+    const ev = typeof f.evidence?.text === "string" ? f.evidence.text : "";
+    return field ? ev.includes(text) : true;
+  }
+  return occurrences(html, text).some(([s, e]) => f.span.start < e && s < f.span.end);
+}
+
+describe("broken sample (AC-1, AC-3)", () => {
+  const fx = load("broken-sample");
+  const report = run(fx);
+
+  it("is NO-GO", () => {
+    expect(report.verdict.result).toBe("no-go");
+    expect(fx.expected.verdict).toBe("no-go");
+  });
+
+  it("produces every defect the independent expected-findings file lists, with the right severity", () => {
+    const missing: string[] = [];
+    for (const want of fx.expected.findings) {
+      const hit = report.findings.find(
+        (f) =>
+          f.ruleId === want.ruleId &&
+          f.severity === want.severity &&
+          pointsAt(fx.html, f, want.spanText),
+      );
+      if (!hit) missing.push(`${want.ruleId} ${want.severity} @ ${want.spanText}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("does not flag any of the negative controls (no false positives)", () => {
+    const wrong: string[] = [];
+    for (const nf of fx.expected.notFlagged ?? []) {
+      for (const f of report.findings) {
+        if (
+          nf.ruleIds.includes(f.ruleId) &&
+          pointsAt(fx.html, f, nf.spanText) &&
+          f.evidence?.field === undefined &&
+          f.evidence?.reason !== "missing"
+        )
+          wrong.push(`${f.ruleId} on ${nf.spanText}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("ranks the primary CTA link failure first and the unfilled first-name token second", () => {
+    const top = report.ranked
+      .slice(0, 2)
+      .map((r) => [r.finding.ruleId, fx.html.slice(r.finding.span.start, r.finding.span.end)]);
+    expect(top[0]![0]).toBe("LINK-001");
+    expect(top[0]![1]).toContain("example.com/spring-sale");
+    expect(top[1]![0]).toBe("TOK-001");
+  });
+
+  it("lists exactly the blockers the catalog allows and never an LLM or unverified blocker", () => {
+    const ids = new Set(report.ranked.map((r) => r.finding.ruleId));
+    for (const id of ids) {
+      expect([
+        "LINK-001",
+        "LINK-003",
+        "LINK-005",
+        "LINK-009",
+        "TOK-001",
+        "TOK-002",
+        "CMP-001",
+        "IMG-001",
+        "SUBJ-002",
+      ]).toContain(id);
+    }
+  });
+
+  it("treats the bot-protected and tokenized links as unverified, never blockers (AC-6)", () => {
+    const html = fx.html;
+    for (const f of report.findings.filter(
+      (x) => x.severity === "blocker" && x.ruleId.startsWith("LINK-"),
+    )) {
+      const text = html.slice(f.span.start, f.span.end);
+      expect(text).not.toContain("members-only");
+      expect(text).not.toContain("ProductID");
+    }
+  });
+
+  it("is deterministic: the same input and link results give an identical report (AC-3)", () => {
+    expect(run(fx)).toEqual(report);
+    expect(JSON.stringify(run(fx))).toBe(JSON.stringify(report));
+  });
+
+  it("with subject and preheader omitted they are not provided and never block (N10)", () => {
+    const r = analyze({ html: fx.html, brand, links: fx.links });
+    expect(r.notProvided).toEqual(["subject", "preheader"]);
+    expect(
+      r.findings.filter((f) => f.ruleId.startsWith("SUBJ-") || f.ruleId === "PRE-001"),
+    ).toEqual([]);
+  });
+
+  it("every finding span stays inside the html and every patch matches the original text", () => {
+    for (const f of report.findings) {
+      expect(f.span.end).toBeLessThanOrEqual(fx.html.length);
+      expect(f.span.start).toBeLessThanOrEqual(f.span.end);
+    }
+    for (const p of report.patches) expect(fx.html.slice(p.start, p.end)).toBe(p.expected);
+  });
+
+  it("applying every proposed fix leaves AMPscript, system strings and Outlook blocks byte-identical (AC-4)", () => {
+    const applied = applyPatches(
+      report.state,
+      report.patches.map((p) => p.id),
+    );
+    expect(applied.rejected).toEqual([]);
+    const after = analyze(
+      { html: fx.html, brand, links: fx.links, subject: fx.subject!, preheader: fx.preheader! },
+      { state: applied.state, previousFindings: report.findings },
+    );
+    const out = after.currentHtml;
+    const protectedText = [
+      ...fx.html.matchAll(
+        /%%\[[^\]]*\]%%|%%=[^=]*(?:=[^%][^=]*)*=%%|%%view_email_url%%|<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g,
+      ),
+    ].map((m) => m[0]);
+    expect(protectedText.length).toBeGreaterThan(3);
+    for (const t of protectedText) {
+      expect(out.split(t).length - 1, t).toBeGreaterThanOrEqual(1);
+    }
+    // the verdict recomputed on the fixed text still reflects the blockers no fix addresses
+    expect(after.verdict.result).toBe("no-go");
+    expect(after.resolved.length).toBeGreaterThan(0);
+  });
+
+  it("marking a blocker OK flips the verdict live once none remain (AC-7)", () => {
+    const overrides = report.ranked.map((r) => ({
+      findingId: r.finding.id,
+      note: "approved",
+      at: "2026-12-01T00:00:00Z",
+    }));
+    const r = analyze(
+      { html: fx.html, brand, links: fx.links, subject: fx.subject!, preheader: fx.preheader! },
+      { overrides },
+    );
+    expect(r.verdict.result).toBe("go");
+    expect(r.verdict.openBlockers).toEqual([]);
+  });
+});
+
+describe("clean emails: zero blockers and zero warnings (AC-9, local corpus)", () => {
+  for (const name of ["clean-01-www-links", "clean-02-ampscript-fallbacks", "clean-03-minimal"]) {
+    it(name, () => {
+      const fx = load(name);
+      const r = run(fx);
+      const noisy = r.findings
+        .filter((f) => f.severity !== "info")
+        .map(
+          (f) =>
+            `${f.ruleId} ${f.severity}: ${fx.html.slice(f.span.start, f.span.end).slice(0, 60)}`,
+        );
+      expect(noisy).toEqual([]);
+      expect(r.verdict.result).toBe("go");
+      expect(fx.expected.verdict).toBe("go");
+      expect(r.patches).toEqual([]);
+    });
+  }
+});
