@@ -49,12 +49,18 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
     await rename(tmp, join(dir, "session.json"));
   };
 
-  const readSession = async (id: string): Promise<Session | undefined> => {
+  /** The session, undefined when there is none, or "corrupt" when the file cannot be understood. */
+  const readSession = async (id: string): Promise<Session | undefined | "corrupt"> => {
     if (!ID_PATTERN.test(id)) return undefined;
     try {
-      return JSON.parse(await readFile(join(folder(id), "session.json"), "utf8")) as Session;
+      const parsed: unknown = JSON.parse(await readFile(join(folder(id), "session.json"), "utf8"));
+      const p = parsed as Partial<Session> | null;
+      return p !== null && typeof p === "object" && p.id === id && typeof p.createdAt === "string"
+        ? (parsed as Session)
+        : "corrupt";
     } catch (e) {
       if (isMissing(e)) return undefined;
+      if (e instanceof SyntaxError) return "corrupt";
       throw e;
     }
   };
@@ -63,19 +69,29 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
     if (!ID_PATTERN.test(id)) return [];
     try {
       const text = await readFile(join(folder(id), "events.ndjson"), "utf8");
+      // a half-written or damaged line is skipped, never fatal
       return text
         .split("\n")
         .filter((l) => l !== "")
-        .map((l) => JSON.parse(l) as LoggedEvent);
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as LoggedEvent];
+          } catch {
+            return [];
+          }
+        });
     } catch (e) {
       if (isMissing(e)) return [];
       throw e;
     }
   };
 
+  const nextSeq = new Map<string, number>();
   const expired = (s: Session): boolean => now() >= Date.parse(s.createdAt) + options.ttlMs;
-  const remove = (id: string): Promise<void> =>
-    rm(folder(id), { recursive: true, force: true }).then(() => undefined);
+  const remove = (id: string): Promise<void> => {
+    nextSeq.delete(id);
+    return rm(folder(id), { recursive: true, force: true }).then(() => undefined);
+  };
 
   return {
     mode: "file",
@@ -84,10 +100,15 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
         await mkdir(folder(session.id), { recursive: true });
         await writeSession(session);
         await writeFile(join(folder(session.id), "events.ndjson"), "", "utf8");
+        nextSeq.set(session.id, 1);
       }),
     async get(id) {
       const s = await readSession(id);
       if (!s) return undefined;
+      if (s === "corrupt") {
+        await serial(id, () => remove(id));
+        return undefined;
+      }
       if (expired(s)) {
         await serial(id, () => remove(id));
         return undefined;
@@ -97,7 +118,11 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
     save: (session) => serial(session.id, () => writeSession(session)),
     append: (id, event: StreamEvent) =>
       serial(id, async () => {
-        const seq = (await readLog(id)).length + 1;
+        let seq = nextSeq.get(id);
+        if (seq === undefined) {
+          seq = Math.max(0, ...(await readLog(id)).map((e) => e.seq)) + 1;
+        }
+        nextSeq.set(id, seq + 1);
         await appendFile(
           join(folder(id), "events.ndjson"),
           JSON.stringify({ seq, event } satisfies LoggedEvent) + "\n",
@@ -106,14 +131,16 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
         return seq;
       }),
     async events(id, afterSeq) {
-      return (await readLog(id)).filter((e) => e.seq > afterSeq);
+      if (!ID_PATTERN.test(id)) return [];
+      // read in line with writes, so a reader never sees a half-written line
+      return serial(id, async () => (await readLog(id)).filter((e) => e.seq > afterSeq));
     },
     async purgeExpired() {
       let n = 0;
       for (const name of await readdir(options.dir)) {
         if (!ID_PATTERN.test(name)) continue;
         const s = await readSession(name);
-        if (s && expired(s)) {
+        if (s === "corrupt" || (s && expired(s))) {
           await serial(name, () => remove(name));
           n++;
         }

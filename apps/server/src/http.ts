@@ -17,14 +17,19 @@ import { ID_PATTERN } from "./storage/types.js";
  * contract and the local-server safety checks; every decision about an analysis is the service's.
  */
 
-/** Raw request-body cap. JSON escaping can grow 2 MB of HTML, so this is a little generous; the
- * exact 2 MB limit on the HTML itself is checked after parsing and answered with 413 too. */
-export const MAX_BODY_BYTES = MAX_HTML_BYTES * 2;
+/**
+ * Raw request-body cap. JSON can grow HTML up to six times (a control character becomes \u00XX),
+ * so 2 MB of legitimate HTML always fits; the exact 2 MB limit on the HTML itself is checked after
+ * parsing and answered with 413 too. A declared length above the cap is refused without reading.
+ */
+export const MAX_BODY_BYTES = MAX_HTML_BYTES * 6;
 
 export interface AppOptions {
   service: AnalysisService;
   host: string;
   port: number;
+  /** Tests lower this to prove the cap; the product uses MAX_BODY_BYTES. */
+  maxBodyBytes?: number;
   /** Structured log lines: route, status and duration only, never content. */
   log?: (entry: Record<string, unknown>) => void;
 }
@@ -55,6 +60,14 @@ class HttpError extends Error {
   ) {
     super(String((body as { error: string }).error));
   }
+}
+
+/** The Host names this server answers to: loopback, plus the configured host unless it is a wildcard. */
+export function allowedHostsFor(configuredHost: string): Set<string> {
+  const names = new Set(LOOPBACK_HOSTS);
+  const h = hostname(configuredHost);
+  if (h !== "" && h !== "0.0.0.0" && h !== "[::]" && h !== "::" && h !== "[::0]") names.add(h);
+  return names;
 }
 
 const hostname = (hostHeader: string): string => {
@@ -96,17 +109,17 @@ function sendText(
 }
 
 /** Read the body, refusing early when it is too big (by its declared length or as it arrives). */
-function readBody(req: http.IncomingMessage): Promise<string> {
+function readBody(req: http.IncomingMessage, cap: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"] ?? 0);
     const tooLarge = (): HttpError =>
       new HttpError(413, { error: "too_large", limitBytes: MAX_HTML_BYTES });
-    if (declared > MAX_BODY_BYTES) return reject(tooLarge());
+    if (declared > cap) return reject(tooLarge());
     const chunks: Buffer[] = [];
     let bytes = 0;
     req.on("data", (c: Buffer) => {
       bytes += c.length;
-      if (bytes > MAX_BODY_BYTES) {
+      if (bytes > cap) {
         chunks.length = 0;
         req.pause();
         reject(tooLarge());
@@ -122,10 +135,10 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 const invalid = (fields: string[]): HttpError =>
   new HttpError(400, { error: "invalid_input", fields });
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
+async function readJson(req: http.IncomingMessage, cap: number): Promise<unknown> {
   const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
   if (type !== "application/json") throw invalid(["content-type"]);
-  const text = await readBody(req);
+  const text = await readBody(req, cap);
   try {
     return JSON.parse(text);
   } catch {
@@ -148,7 +161,8 @@ function decode(segment: string): string {
 export function createApp(options: AppOptions): App {
   const { service } = options;
   const log = options.log ?? ((): void => undefined);
-  const allowedHosts = new Set([...LOOPBACK_HOSTS, hostname(options.host)]);
+  const allowedHosts = allowedHostsFor(options.host);
+  const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
 
   async function streamEvents(
     req: http.IncomingMessage,
@@ -175,17 +189,28 @@ export function createApp(options: AppOptions): App {
       wake = undefined;
       w?.();
     };
-    req.on("close", () => {
+    res.on("close", () => {
       closed = true;
       poke();
     });
     const unsubscribe = service.subscribe(id, poke);
-    const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+    const ping = setInterval(() => {
+      if (!closed) res.write(": ping\n\n");
+    }, 15_000);
 
+    // a slow reader makes write() wait for "drain"; a disconnect must end that wait too
     const write = async (chunk: string): Promise<void> => {
-      if (!res.write(chunk) && !closed) {
-        await new Promise<void>((r) => res.once("drain", () => r()));
-      }
+      if (closed) return;
+      if (res.write(chunk)) return;
+      await new Promise<void>((r) => {
+        const done = (): void => {
+          res.off("drain", done);
+          res.off("close", done);
+          r();
+        };
+        res.once("drain", done);
+        res.once("close", done);
+      });
     };
 
     let cursor = after;
@@ -200,7 +225,11 @@ export function createApp(options: AppOptions): App {
           if (event.type === "complete") complete = true;
         }
         if (complete) break;
-        if (batch.length === 0 && !service.isRunning(id)) break; // the run ended without completing
+        if (batch.length === 0 && !service.isRunning(id)) {
+          // The run may have appended "complete" between our read and this check: read once more.
+          if ((await service.events(id, cursor)).length === 0) break;
+          continue;
+        }
         if (ticks !== seen) continue; // something arrived while we were reading
         await new Promise<void>((r) => {
           wake = r;
@@ -232,7 +261,13 @@ export function createApp(options: AppOptions): App {
       }
     }
 
-    const url = new URL(req.url ?? "/", "http://local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://local");
+    } catch {
+      throw invalid(["url"]);
+    }
+    if (url.host !== "local") throw invalid(["url"]); // "//host/path" style targets
     const parts = url.pathname.split("/").filter((p) => p !== "");
 
     if (method === "GET" && parts.length === 0) {
@@ -261,7 +296,7 @@ export function createApp(options: AppOptions): App {
     if (parts[1] !== "analyses") throw new HttpError(404, { error: "not_found" });
 
     if (method === "POST" && parts.length === 2) {
-      const raw = await readJson(req);
+      const raw = await readJson(req, maxBody);
       const html = (raw as { html?: unknown } | null)?.html;
       if (typeof html === "string" && Buffer.byteLength(html, "utf8") > MAX_HTML_BYTES) {
         throw new HttpError(413, { error: "too_large", limitBytes: MAX_HTML_BYTES });
@@ -298,7 +333,7 @@ export function createApp(options: AppOptions): App {
     if (rest[0] === "overrides" && rest.length === 2) {
       const findingId = decode(rest[1] as string);
       if (method === "PUT") {
-        const parsed = OverrideRequestSchema.safeParse(await readJson(req));
+        const parsed = OverrideRequestSchema.safeParse(await readJson(req, maxBody));
         if (!parsed.success) throw invalid(fieldsOf(parsed.error.issues));
         send(res, 200, await service.setOverride(id, findingId, parsed.data.note));
         return "PUT /api/analyses/:id/overrides/:findingId";
@@ -317,7 +352,7 @@ export function createApp(options: AppOptions): App {
         return "GET /api/analyses/:id/patches";
       }
       if (method === "POST" && rest.length === 2 && rest[1] === "apply") {
-        const parsed = ApplyPatchesRequestSchema.safeParse(await readJson(req));
+        const parsed = ApplyPatchesRequestSchema.safeParse(await readJson(req, maxBody));
         if (!parsed.success) throw invalid(fieldsOf(parsed.error.issues));
         send(res, 200, await service.applyPatches(id, parsed.data.patchIds));
         return "POST /api/analyses/:id/patches/apply";
@@ -347,13 +382,21 @@ export function createApp(options: AppOptions): App {
           status = err.status;
           body = err.body;
         } else {
-          log({ event: "request_error", error: err instanceof Error ? err.message : String(err) });
+          // the error kind only: a message can quote the request (and so the email)
+          log({ event: "request_error", kind: err instanceof Error ? err.name : "unknown" });
         }
         const closeAfter: Record<string, string> = status === 413 ? { Connection: "close" } : {};
+        // stop reading an oversized body once the answer is out
+        if (status === 413) res.once("finish", () => req.destroy());
         send(res, status, body, closeAfter);
         log({ event: "request", status, ms: Date.now() - started });
       });
   });
+
+  // explicit limits, not the defaults of whichever Node version runs this
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
 
   return {
     server,

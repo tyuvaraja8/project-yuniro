@@ -119,6 +119,17 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - **Export:** a single self-contained page with no script and no remote asset; every piece of text from the email or from an override note is HTML-escaped.
 - **Before the first static pass finishes,** `GET /api/analyses/:id` returns a provisional `no-go` with no open blockers and `stages.verdict.state: "pending"`; a client must read the stage, never treat that as a verdict.
 
+- **M4 review fixes (independent review, fixed test-first in `apps/server/src/hardening.test.ts`):**
+  - The event stream always sends `complete` (it re-reads the log once more before closing a stream whose run just ended), stops waiting when a slow client disconnects, and uses the response's close event to release its timer and listener.
+  - The file store treats an unreadable `session.json` as missing and removes it (one damaged folder no longer stops the purge), skips a half-written log line, reads the log in line with writes, and keeps the next sequence number in memory instead of re-reading the whole log for every event.
+  - Logs carry only the kind of error, never its message (a message can quote the email).
+  - Link and progress events are written in the order the results arrived.
+  - The raw body cap is 12 MB (six times the HTML limit, the worst case for JSON escaping); a declared length above it is refused without reading, and the connection is closed after a 413. Request, header and keep-alive timeouts are set explicitly.
+  - A malformed request target is a 400; a wildcard bind address (`0.0.0.0`, `::`) is never accepted as a Host name; a non-loopback `server.host` logs a warning at startup.
+  - Clearing an override whose finding is gone is a 404.
+  - Added tests for: user actions while links run (applied fix, dismissal and override survive the final re-run), hostile Origin on writes that carry no body, a foreign Host on the stream and the export, and an export built from an email full of hostile markup.
+  - Logged, not changed: a client that ignores `complete` and reconnects gets an immediate empty stream each second (the raw page closes on `complete`; the polished UI in M5 must too); the diff sent after the links stage is computed against the static findings, so a fix applied during the run can cause some findings to be sent twice (harmless); there is no cap on parallel large requests (a local tool).
+
 ## Left to the builder (open; decide in the sessions noted, record the answer here)
 | Question | Decide in | Answer |
 |---|---|---|

@@ -101,6 +101,13 @@ export async function startServer(options: StartOptions): Promise<Running> {
   const sweep = setInterval(() => void storage.purgeExpired().catch(() => undefined), 60_000);
   sweep.unref();
 
+  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(config.server.host)) {
+    log({
+      event: "warning",
+      message:
+        "server.host is not a loopback address: other machines on the network can reach this server.",
+    });
+  }
   log({
     event: "started",
     port,

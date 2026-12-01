@@ -210,22 +210,23 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const total = requests.length;
         let finished = 0;
         await setStage(id, "links", { state: "running", progress: { done: 0, total } });
-        const chain: Promise<void>[] = [];
+        // one chain, so link and progress events keep the order the results arrived in
+        let chain: Promise<void> = Promise.resolve();
         const results = await checker.check(requests, {
           onResult: (r: LinkResult) => {
             finished += 1;
             const done = finished;
-            chain.push(
-              emit(id, { type: "link", data: r }).then(() =>
+            chain = chain
+              .then(() => emit(id, { type: "link", data: r }))
+              .then(() =>
                 emit(id, {
                   type: "stage",
                   data: { name: "links", state: "running", progress: { done, total } },
                 }),
-              ),
-            );
+              );
           },
         });
-        await Promise.all(chain);
+        await chain;
 
         const before = new Map(staticFindings.findings.map((f) => [f.id, f]));
         const after = await withLock(id, async () => {
@@ -257,7 +258,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       current = "verdict";
       await setStage(id, "verdict", { state: "done", ms: 0 });
     } catch (err) {
-      log({ event: "stage_failed", id, stage: current, error: (err as Error).message });
+      // the error kind only: a message can quote the email
+      log({ event: "stage_failed", id, stage: current, kind: (err as Error).name });
       await setStage(id, current, { state: "failed" }).catch(() => undefined);
     } finally {
       await withLock(id, async () => {
@@ -347,11 +349,10 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         if (!s.overrides.some((o) => o.findingId === findingId)) throw notFound();
         s.overrides = clearOverride(s.overrides, findingId);
         rerun(s);
+        const finding = s.findings.find((f) => f.id === findingId);
+        if (!finding) throw notFound(); // the finding no longer exists
         await storage.save(s);
-        return {
-          verdict: s.verdict as Verdict,
-          finding: s.findings.find((f) => f.id === findingId) as Finding,
-        };
+        return { verdict: s.verdict as Verdict, finding };
       }),
 
     async listPatches(id, state) {
