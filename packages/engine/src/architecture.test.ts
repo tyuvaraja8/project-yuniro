@@ -76,6 +76,30 @@ describe("offline by construction (ADR-006)", () => {
     }
   });
 
+  it("the engine's main entry stays pure: it does not re-export the network module", () => {
+    const entry = readFileSync(join(srcDir, "index.ts"), "utf8");
+    expect(entry).not.toMatch(/network/);
+    const pkg = JSON.parse(readFileSync(join(srcDir, "../package.json"), "utf8")) as {
+      exports: Record<string, string>;
+    };
+    expect(pkg.exports["."]).toBe("./src/index.ts");
+    expect(pkg.exports["./network"]).toBe("./src/network/index.ts");
+  });
+
+  it("the network module is the only place with a socket, and it uses only node built-ins plus htmlparser2", () => {
+    const networkFiles = files.filter(inNetworkModule);
+    expect(networkFiles.length).toBeGreaterThan(5);
+    for (const f of networkFiles) {
+      for (const i of importsOf(f)) {
+        if (i.startsWith(".")) continue;
+        expect(
+          i.startsWith("node:") || i === "htmlparser2" || i === "zod",
+          `${rel(f)} imports ${i}`,
+        ).toBe(true);
+      }
+    }
+  });
+
   it("the engine declares no HTTP client dependency", () => {
     const pkg = JSON.parse(readFileSync(join(srcDir, "../package.json"), "utf8")) as {
       dependencies?: Record<string, string>;

@@ -4,8 +4,9 @@ import https from "node:https";
 import net from "node:net";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { analyze } from "./analyze.js";
+import { analyze, linkRequestsFor } from "./analyze.js";
 import { BrandConfigSchema } from "./config/brand.js";
+import { createLinkChecker } from "./network/index.js";
 import { applyPatches } from "./patch/engine.js";
 import { LinkResultSchema } from "./schema/index.js";
 import { addOverride } from "./verdict/overrides.js";
@@ -92,5 +93,43 @@ describe("analyzing an email makes no network call", () => {
     const r = analyze({ html: read("broken-sample.html"), brand });
     expect(r.verdict.result).toBe("no-go");
     expect(attempts).toEqual([]);
+  });
+});
+
+describe("the link checker modes that are allowed to run offline make no network call", () => {
+  it("off: the whole pipeline (collect requests, check, analyze) touches nothing", async () => {
+    attempts.length = 0;
+    const html = read("broken-sample.html");
+    const checker = createLinkChecker({ mode: "off", acknowledgeEgress: false });
+    const links = await checker.check(linkRequestsFor({ html, brand }));
+    expect(links).toEqual([]);
+    analyze({ html, brand, links });
+    expect(attempts).toEqual([]);
+  });
+
+  it("recorded: results come from the file and nothing touches the network", async () => {
+    attempts.length = 0;
+    const html = read("broken-sample.html");
+    const raw = JSON.parse(read("broken-sample.links.json")) as unknown[];
+    const checker = createLinkChecker(
+      { mode: "recorded", acknowledgeEgress: false },
+      { recorded: raw },
+    );
+    const links = await checker.check(linkRequestsFor({ html, brand }));
+    expect(links.length).toBeGreaterThan(10);
+    analyze({ html, brand, links });
+    expect(attempts).toEqual([]);
+  });
+
+  it("live: merely creating the checker opens nothing (only check() would)", () => {
+    attempts.length = 0;
+    createLinkChecker({ mode: "live", acknowledgeEgress: true });
+    expect(attempts).toEqual([]);
+  });
+
+  it("live without the acknowledgement refuses to start at all", () => {
+    expect(() => createLinkChecker({ mode: "live", acknowledgeEgress: false })).toThrow(
+      /acknowledge/i,
+    );
   });
 });

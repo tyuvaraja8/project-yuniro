@@ -361,6 +361,13 @@ Without link results, an apex link is a Review warning (never a blocker) and a t
 
 Only apex-domain links (no subdomain, for example `https://brand.com`) fail the format rule. A failing link is also fetched live: if it lands on a live page it is a Review warning (LINK-002); if it does not, it stays a blocker (LINK-001). The `www` fix is proposed only after confirming the `www` host actually resolves. The live-page downgrade is confirmed by the owner.
 
+### Implementation notes (M3)
+
+- **Broken and unverified.** Broken is a 404, 410 or 400, a 5xx that is not a bot challenge, or a name that does not exist while DNS is proven to work (some other link in the same run got an answer; no extra request is made to test DNS). Every other outcome that is not a success is unverified: all other 4xx codes (401, 403, 407, 429, 451, 405, 406, 999 and similar), challenge pages, timeouts, resets, refusals, TLS problems, DNS trouble and addresses the safety guard refused. New unverified reasons: `no-connection` and `blocked`.
+- **Requests.** HEAD first; a GET only when HEAD was rejected or the final page is html (for the landing capture). One retry on a network error or a 5xx. Redirects are followed by hand up to the limit plus one hop (so a long chain is visible); a loop or running out of hops is `ok-redirect`.
+- **Safety.** Every hop and every DNS answer is checked before connecting, and the connection uses exactly the addresses that were checked. Ports other than 80, 443, 8080 and 8443 are refused.
+- **Interface.** `createLinkChecker(config, deps)` returns the `off`, `recorded` or `live` checker (the `LinkChecker` port); `linkRequestsFor(input)` lists the URLs to ask about (web links only; apex links also ask for the www probe; an http link also asks for its https version). Results go back into `analyze()` as `links`.
+
 ### Concurrency, politeness and caching
 
 These starting values are *Proposed*; the builder tunes them against the 5-second target.
@@ -368,7 +375,7 @@ These starting values are *Proposed*; the builder tunes them against the 5-secon
 | Setting | Starting value | Reason |
 | --- | --- | --- |
 | Global concurrency | 16 requests | Keeps 50+ links inside the time budget |
-| Per-host concurrency | 2 requests, with a short delay | Avoids tripping bot protection |
+| Per-host concurrency | 2 requests, 20 ms between starts | Avoids tripping bot protection |
 | Per-request timeout | 4 seconds, one retry on network error | Slow hosts become "unverified" rather than stalling the verdict |
 | Redirect limit | 5 hops | Beyond this the chain itself is a finding |
 | Cache | By final-resolved URL in the session store; configurable TTL | Repeated URLs and re-runs after a fix cost no extra requests |
