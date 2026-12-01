@@ -1,0 +1,5 @@
+{
+  "activeProvider": "stub",
+  "openrouterRouting": { "data_collection": "deny", "zdr": "when available" },
+  "models": []
+}

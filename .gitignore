@@ -12,6 +12,10 @@ coverage/
 CLAUDE.local.md
 .claude/settings.local.json
 
+# local-only files (owner's choice)
+.env.example
+CLAUDE-CODE-GUIDE.md
+
 # OS / editor
 .DS_Store
 .idea/

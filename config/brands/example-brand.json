@@ -1,0 +1,14 @@
+{
+  "brand": "example-brand",
+  "ownDomains": ["example.com"],
+  "utm": {
+    "required": ["utm_source", "utm_medium", "utm_campaign"],
+    "campaignPattern": "^[a-z0-9_]+$",
+    "allowlist": ["%%unsub_center_url%%", "%%view_email_url%%"]
+  },
+  "subject": { "warnAt": 50, "blockAt": 70 },
+  "preheader": { "warnAt": 100 },
+  "compliance": { "addressRequired": true },
+  "tokenDefaults": { "FirstName": "there" },
+  "tokenSampleValues": {}
+}
