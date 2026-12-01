@@ -34,6 +34,7 @@ npm install
 | `npm start`         | Build, then start the server (settings in `config/app.json`)    |
 | `npm run demo`      | Build, then start with the broken sample's recorded link results |
 | `npm run bundle`    | Build the offline bundle into `dist/bundle`                     |
+| `npm run dev:web`   | Work on the screens: rebuild on save, reload the page (see `docs/ui-dev.md`) |
 
 To run one package's tests: `npx vitest run packages/engine`.
 

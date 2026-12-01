@@ -10,7 +10,7 @@ import {
 } from "@yuniro/engine";
 import { RAW_HTML, RAW_JS } from "./raw.js";
 import { ServiceError, type AnalysisService } from "./service.js";
-import type { StaticFile } from "./static.js";
+import type { StaticFile, StaticSource } from "./static.js";
 import { ID_PATTERN } from "./storage/types.js";
 
 /**
@@ -30,7 +30,7 @@ export interface AppOptions {
   host: string;
   port: number;
   /** The built web app, by exact file name (see static.ts). Without it, / shows the raw page. */
-  staticFiles?: ReadonlyMap<string, StaticFile>;
+  staticFiles?: StaticSource;
   /** Tests lower this to prove the cap; the product uses MAX_BODY_BYTES. */
   maxBodyBytes?: number;
   /** Structured log lines: route, status and duration only, never content. */
@@ -59,6 +59,23 @@ const APP_CSP =
 const EXPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** A short, safe description of a request for the log: method and path, never the query. */
+function describeRequest(req: http.IncomingMessage): string {
+  let path = "(unreadable)";
+  try {
+    path = new URL(req.url ?? "/", "http://local").pathname;
+    path = decodeURIComponent(path);
+  } catch {
+    /* keep what we have */
+  }
+  const printable = [...path]
+    .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? "?" : ch))
+    .join("");
+  const cleaned = printable.replace(/[0-9a-f]{32}/g, ":id");
+  const short = cleaned.length > 80 ? `${cleaned.slice(0, 80)}…` : cleaned;
+  return `${(req.method ?? "GET").toUpperCase().slice(0, 10)} ${short}`;
+}
 
 class HttpError extends Error {
   constructor(
@@ -295,8 +312,14 @@ export function createApp(options: AppOptions): App {
     const parts = url.pathname.split("/").filter((p) => p !== "");
 
     const read = method === "GET" || method === "HEAD";
+    if (read && parts.length === 1 && parts[0] === "favicon.ico") {
+      // browsers always ask for this; the page carries its own icon, so there is nothing to send
+      res.writeHead(204, SECURITY_HEADERS);
+      res.end();
+      return "GET /favicon.ico";
+    }
     if (read && parts.length === 0) {
-      const index = staticFiles?.get("index.html");
+      const index = await staticFiles?.get("index.html");
       if (index) {
         sendBuffer(res, 200, index, { "Content-Security-Policy": APP_CSP }, method === "HEAD");
         return "GET /";
@@ -308,7 +331,7 @@ export function createApp(options: AppOptions): App {
     if (read && parts[0] !== "api" && parts[0] !== "raw" && parts[0] !== "raw.js") {
       // exact file names only; the path is never joined onto a folder
       const key = parts.join("/");
-      const file = url.pathname === `/${key}` ? staticFiles?.get(key) : undefined;
+      const file = url.pathname === `/${key}` ? await staticFiles?.get(key) : undefined;
       if (file) {
         sendBuffer(
           res,
@@ -434,7 +457,13 @@ export function createApp(options: AppOptions): App {
         // stop reading an oversized body once the answer is out
         if (status === 413) res.once("finish", () => req.destroy());
         send(res, status, body, closeAfter);
-        log({ event: "request", status, ms: Date.now() - started });
+        log({
+          event: "request",
+          route: describeRequest(req),
+          status,
+          reason: (body as { error?: string }).error ?? "internal_error",
+          ms: Date.now() - started,
+        });
       });
   });
 

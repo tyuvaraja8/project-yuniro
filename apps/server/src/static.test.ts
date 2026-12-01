@@ -6,7 +6,7 @@ import { BrandConfigSchema } from "@yuniro/engine";
 import { createOffChecker } from "@yuniro/engine/network";
 import { createApp, type App } from "./http.js";
 import { createAnalysisService } from "./service.js";
-import { loadStaticFiles } from "./static.js";
+import { createLiveStaticFiles, loadStaticFiles } from "./static.js";
 import { createMemoryStorage } from "./storage/memory.js";
 
 const apps: App[] = [];
@@ -139,5 +139,41 @@ describe("HEAD requests", () => {
       expect(await r.text()).toBe("");
     }
     expect((await fetch(base + "/nope.js", { method: "HEAD" })).status).toBe(404);
+  });
+});
+
+describe("the live source used while working on the screens", () => {
+  it("serves a changed file on the next request, without a restart, and still only exact names", async () => {
+    const dir = await webDir();
+    const service = createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: BrandConfigSchema.parse({ brand: "t" }),
+    });
+    const app = createApp({
+      service,
+      host: "127.0.0.1",
+      port: 0,
+      staticFiles: createLiveStaticFiles(dir),
+    });
+    apps.push(app);
+    const { port } = await app.listen();
+    const base = `http://127.0.0.1:${port}`;
+
+    expect(await (await fetch(base + "/app.css")).text()).toBe("body{}");
+    await writeFile(join(dir, "app.css"), "body{color:red}");
+    expect(await (await fetch(base + "/app.css")).text()).toBe("body{color:red}");
+    await writeFile(join(dir, "new.css"), "a{}");
+    expect((await fetch(base + "/new.css")).status).toBe(200);
+    await rm(join(dir, "new.css"));
+    expect((await fetch(base + "/new.css")).status).toBe(404);
+    for (const p of ["/notes.exe", "/..%2fapp.js", "/%2e%2e/%2e%2e/secret.txt", "//app.js"]) {
+      expect([404, 400], p).toContain((await fetch(base + p, { redirect: "manual" })).status);
+    }
+  });
+
+  it("serves nothing (and does not fail) when the folder does not exist yet", async () => {
+    const live = createLiveStaticFiles(join(tmpdir(), "no-such-yuniro-live-dir"));
+    expect(await live.get("index.html")).toBeUndefined();
   });
 });

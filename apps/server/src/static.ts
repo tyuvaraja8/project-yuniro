@@ -36,6 +36,20 @@ async function walk(dir: string, prefix: string, out: Map<string, StaticFile>): 
   }
 }
 
+/** Where the server looks files up by exact name: a fixed map, or the live source below. */
+export interface StaticSource {
+  get(name: string): StaticFile | undefined | Promise<StaticFile | undefined>;
+}
+
+/**
+ * For working on the screens: every lookup re-reads the build folder, so an edited and rebuilt file
+ * shows on the next page reload without restarting the server. A request still only ever names a
+ * file that exists in the folder's listing; the path is never joined onto the folder.
+ */
+export function createLiveStaticFiles(dir: string): StaticSource {
+  return { get: async (name) => (await loadStaticFiles(dir)).get(name) };
+}
+
 /** Read every servable file under `dir` (none if the folder does not exist). */
 export async function loadStaticFiles(dir: string): Promise<Map<string, StaticFile>> {
   const out = new Map<string, StaticFile>();

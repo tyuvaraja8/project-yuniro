@@ -6,6 +6,7 @@ import { nodeVersionProblem } from "./node-version.js";
 //   project-root  the folder that holds config/ (default: the current folder)
 //   --app-config  a settings file instead of config/app.json (the demo uses config/demo.app.json)
 //   --web-dir     the built web app (default: web/ next to config/ in the bundle, else dist/web)
+//   --live-web    re-read the web files on every request (for working on the screens)
 const MIN_NODE_MAJOR = 22;
 
 function fail(message: string): never {
@@ -18,6 +19,7 @@ const problem = nodeVersionProblem(process.versions.node, MIN_NODE_MAJOR);
 if (problem) fail(problem);
 
 const options = new Map<string, string>();
+let liveWeb = false;
 const positional: string[] = [];
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
@@ -27,8 +29,12 @@ for (let i = 0; i < args.length; i++) {
     if (value === undefined || value.startsWith("--")) fail(`${a} needs a value.`);
     options.set(a, value);
     i += 1;
+  } else if (a === "--live-web") {
+    liveWeb = true;
   } else if (a.startsWith("--")) {
-    fail(`unknown option ${a}. The options are --app-config <file> and --web-dir <folder>.`);
+    fail(
+      `unknown option ${a}. The options are --app-config <file>, --web-dir <folder> and --live-web.`,
+    );
   } else {
     positional.push(a);
   }
@@ -47,6 +53,7 @@ try {
     root,
     ...(appConfig ? { appConfig } : {}),
     ...(webDir ? { webDir } : {}),
+    ...(liveWeb ? { liveWeb } : {}),
   });
 } catch (err: unknown) {
   fail(err instanceof Error ? err.message : String(err));
