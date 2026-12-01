@@ -724,7 +724,7 @@ Phase 1 delivers a convincing end-to-end demo on a deliberately broken sample; l
 
 ## 19. Decisions and open questions
 
-Every question from the first draft is resolved. The two that were open (LLM data retention and LLM provider) are closed by ADR-006: the product is offline, so no provider is chosen and no retention policy applies. Two new questions are open.
+Every question from the first draft is resolved. The two that were open (LLM data retention and LLM provider) are closed by ADR-006: the product is offline, so no provider is chosen and no retention policy applies. One new question was open and is now resolved; the other (offline LLM inference) stays deferred.
 
 ### Resolved
 
@@ -745,7 +745,7 @@ Every question from the first draft is resolved. The two that were open (LLM dat
 ### Still open
 
 - [ ] **Offline LLM inference (deferred).** Inference without a local model is not possible. The owner decides later whether to add advisory heuristics (section 10, option B) and whether a locally hosted model (option C) is acceptable, which runtime and where its weights would come from.
-- [ ] **Live link checking.** Whether the operator may ever enable `live` mode. It sends HEAD and GET requests to the hosts named in the email (URLs only), which is network egress, so the shipped configuration keeps it off.
+- [x] **Live link checking.** Resolved by the owner on 2026-12-01: `live` mode stays available as an explicit opt-in (`linkCheck.mode: "live"` plus `linkCheck.acknowledgeEgress: true`) and is off in the shipped configuration. It sends HEAD and GET requests to the hosts named in the email (URLs only).
 
 ## 20. Hosting and deployment
 
