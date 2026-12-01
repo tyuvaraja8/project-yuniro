@@ -20,9 +20,12 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [x] **S12 Broken sample + demo script + offline bundle**: finish `fixtures/emails/broken-sample.html`, run `/run-broken-sample`, tune for zero false positives on negative controls, build the offline bundle and run the broken sample on it with the network disconnected (AC-10), rehearse the demo.
 
 ## Phase 2
-- [ ] Accessibility and spam checks beyond basics (contrast, heading order, size/clipping)
-- [ ] Fast-follow LLM (only with an approved local model): screen-reader transcript, AMPscript explainer, subject/preheader variants, natural-language brand rules
-- [ ] Per-brand rulesets in config
+Built on branch `phase2-breadth` (see `docs/acceptance.md`, "Phase 2 exit gate"). Every item that needs the owner is in `docs/phase2-open-questions.md`.
+- [x] **P2-A Per-brand rulesets**: every threshold is a brand setting; phrase lists; rule controls (disable, lower, never raise; the unsubscribe rule is locked); every file in `config/brands` is a ruleset; a brand picker on the Analyze page; `docs/brand-rulesets.md`.
+- [x] **P2-B Accessibility depth and clipping**: contrast with inherited colors, transparency, hsl and all named colors; font sizes in every unit; large-text rule; Gmail clipping that says what is lost; a contrast corpus checked against an independent calculation.
+- [x] **P2-C Copy depth**: more address formats, more leftover-text patterns (also in the subject, preheader and alt text), more spam signals; hostile-input timing tests and four slow spots fixed.
+- [ ] Fast-follow LLM (needs an approved local model, question Q3): screen-reader transcript, AMPscript explainer, subject/preheader variants, natural-language brand rules
+- [ ] Guided fixes and deterministic advisory heuristics (need the owner's approval, questions Q1 and Q2)
 
 ## Phase 3
 - [ ] Later LLM (only with an approved local model): ask-the-report chat, override learning, reviewer handoff note

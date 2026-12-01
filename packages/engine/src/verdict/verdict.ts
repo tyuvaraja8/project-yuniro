@@ -22,6 +22,8 @@ export function applyOverrides(
 export interface VerdictOptions {
   /** Optional inputs that were not provided: their categories are left out of the counts. */
   notProvided?: ReadonlyArray<"subject" | "preheader">;
+  /** Rules a brand switched off: they are left out of the counts, not shown as passes. */
+  disabledRules?: readonly string[];
 }
 
 export function computeVerdict(
@@ -30,6 +32,7 @@ export function computeVerdict(
   options: VerdictOptions = {},
 ): Verdict {
   const skipped = new Set<string>(options.notProvided ?? []);
+  const disabled = new Set<string>(options.disabledRules ?? []);
   const overridden = new Set(overrides.map((o) => o.findingId));
   const deterministic = findings.filter((f) => f.source === "rule");
 
@@ -40,7 +43,7 @@ export function computeVerdict(
   // pass / warn / fail per rule id, grouped by category
   const byCategory: Partial<Record<Category, { pass: number; warn: number; fail: number }>> = {};
   for (const [ruleId, info] of Object.entries(RULE_CATALOG)) {
-    if (skipped.has(info.category)) continue;
+    if (skipped.has(info.category) || disabled.has(ruleId)) continue;
     const open = deterministic.filter((f) => f.ruleId === ruleId && !isOverridden(f, overridden));
     const counts = (byCategory[info.category] ??= { pass: 0, warn: 0, fail: 0 });
     if (open.some((f) => f.severity === "blocker")) counts.fail += 1;

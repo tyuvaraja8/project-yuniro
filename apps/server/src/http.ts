@@ -361,6 +361,11 @@ export function createApp(options: AppOptions): App {
       return "GET /api/health";
     }
 
+    if (method === "GET" && parts.length === 2 && parts[1] === "brands") {
+      send(res, 200, service.listBrands());
+      return "GET /api/brands";
+    }
+
     if (parts[1] !== "analyses") throw new HttpError(404, { error: "not_found" });
 
     if (method === "POST" && parts.length === 2) {

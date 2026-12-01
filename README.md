@@ -133,7 +133,7 @@ apps/server/src/
   report.ts  the self-contained HTML export;  raw.ts the raw data page
   static.ts  the built web app held in memory (exact file names only)
   main.ts    reads config/, builds everything and starts;  bin.ts the entry point
-config/      models.json (stub provider), brands/example-brand.json
+config/      models.json (stub provider), brands/*.json (one ruleset per file, see docs/brand-rulesets.md)
 fixtures/    synthetic SFMC templates (fixtures/sfmc, byte-exact) and the broken sample plus clean
              emails with expected findings and stubbed link results (fixtures/emails)
 docs/        architecture, decisions, phases, broken-sample spec

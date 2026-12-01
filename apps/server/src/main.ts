@@ -1,8 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   AppConfigSchema,
   BrandConfigSchema,
+  BrandIdSchema,
+  type BrandConfig,
   ModelsConfigSchema,
   type AppConfig,
 } from "@yuniro/engine";
@@ -81,10 +83,32 @@ export async function startServer(options: StartOptions): Promise<Running> {
   );
   if (!modelsParsed.success) throw explain("config/models.json", modelsParsed.error);
 
-  const brandParsed = BrandConfigSchema.safeParse(
-    await readJson(join(configDir, "brands", `${config.brand}.json`), `brand "${config.brand}"`),
-  );
-  if (!brandParsed.success) throw explain(`brand "${config.brand}"`, brandParsed.error);
+  // every brand file in config/brands is a selectable ruleset; its id is the file name
+  const brands = new Map<string, BrandConfig>();
+  const brandDir = join(configDir, "brands");
+  let brandFiles: string[];
+  try {
+    brandFiles = (await readdir(brandDir, { withFileTypes: true }))
+      .filter((e) => e.isFile() && e.name.endsWith(".json"))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    throw new Error(`Cannot read the brands folder at ${brandDir}.`);
+  }
+  for (const file of brandFiles) {
+    const id = file.slice(0, -".json".length);
+    if (!BrandIdSchema.safeParse(id).success) continue; // not a usable id: not a brand file
+    const parsed = BrandConfigSchema.safeParse(
+      await readJson(join(brandDir, file), `brand file ${file}`),
+    );
+    if (!parsed.success) throw explain(`brand file ${file}`, parsed.error);
+    brands.set(id, parsed.data);
+  }
+  if (!brands.has(config.brand)) {
+    throw new Error(
+      `The default brand "${config.brand}" has no file in config/brands (it needs ${config.brand}.json).`,
+    );
+  }
 
   const resolve = (p: string): string => (isAbsolute(p) ? p : join(options.root, p));
 
@@ -103,7 +127,13 @@ export async function startServer(options: StartOptions): Promise<Running> {
       ? await createFileStorage({ dir: resolve(config.storage.dataDir as string), ttlMs })
       : createMemoryStorage({ ttlMs });
 
-  const service = createAnalysisService({ storage, checker, brand: brandParsed.data, log });
+  const service = createAnalysisService({
+    storage,
+    checker,
+    brands: Object.fromEntries(brands),
+    defaultBrand: config.brand,
+    log,
+  });
   const webDir = options.webDir ?? join(options.root, "dist", "web");
   const staticFiles = options.liveWeb
     ? createLiveStaticFiles(webDir)

@@ -1,5 +1,5 @@
 import type { ProtectedRegion } from "../parser/protected.js";
-import { propose } from "./helpers.js";
+import { insideAny, propose } from "./helpers.js";
 import type { Check, CheckContext, Proposal } from "./types.js";
 
 /**
@@ -33,39 +33,77 @@ function blocksOf(ctx: CheckContext): Block[] {
 
 const URL_ATTRIBUTES = new Set(["href", "src", "action", "background", "poster"]);
 
-/** Tokens inside link and image URLs are by design (ids, keys); links handle them as "tokenized". */
-function insideUrlAttribute(ctx: CheckContext, region: ProtectedRegion): boolean {
-  return ctx.doc.tags.some((t) =>
-    t.attrs.some(
-      (a) => URL_ATTRIBUTES.has(a.name) && region.start >= a.valueStart && region.end <= a.valueEnd,
-    ),
-  );
-}
-
-function insideComment(ctx: CheckContext, region: ProtectedRegion): boolean {
-  return ctx.doc.comments.some((c) => region.start >= c.start && region.end <= c.end);
+/** Where link and image URL values sit, in order. Tokens inside them are by design (ids, keys); links handle them as "tokenized". */
+function urlAttributeSpans(ctx: CheckContext): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  for (const t of ctx.doc.tags) {
+    for (const a of t.attrs) {
+      if (
+        URL_ATTRIBUTES.has(a.name) &&
+        Number.isFinite(a.valueStart) &&
+        Number.isFinite(a.valueEnd)
+      ) {
+        spans.push({ start: a.valueStart, end: a.valueEnd });
+      }
+    }
+  }
+  return spans;
 }
 
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function isGuarded(blocks: Block[], position: number, variable: string): boolean {
-  const v = esc(variable);
-  const guard = new RegExp(`Empty\\s*\\(\\s*${v}\\s*\\)`, "i");
-  const iifAssign = new RegExp(`SET\\s+${v}\\s*=\\s*IIF\\s*\\(\\s*Empty`, "i");
-  return blocks.some(
-    (b) => b.region.end <= position && (guard.test(b.inner) || iifAssign.test(b.inner)),
-  );
-}
+/**
+ * Answers "is this variable guarded / what was it last set to before this point" for many outputs
+ * without rescanning every block each time: the answer for a variable is worked out once.
+ */
+class BlockIndex {
+  private readonly firstGuard = new Map<string, number>();
+  private readonly assignments = new Map<string, Array<{ end: number; rhs: string }>>();
+  constructor(private readonly blocks: Block[]) {}
 
-/** The right-hand side of the last `SET @var = ...` before `position`, or undefined. */
-function lastAssignment(blocks: Block[], position: number, variable: string): string | undefined {
-  const re = new RegExp(`SET\\s+${esc(variable)}\\s*=\\s*([^\\n]*)`, "gi");
-  let last: string | undefined;
-  for (const b of blocks) {
-    if (b.region.end > position) continue;
-    for (const m of b.inner.matchAll(re)) last = m[1];
+  /** True when an earlier block guards `variable` with Empty() or assigns it through IIF(Empty(...)). */
+  guarded(position: number, variable: string): boolean {
+    const key = variable.toLowerCase();
+    let end = this.firstGuard.get(key);
+    if (end === undefined) {
+      const v = esc(variable);
+      const guard = new RegExp(`Empty\\s*\\(\\s*${v}\\s*\\)`, "i");
+      const iifAssign = new RegExp(`SET\\s+${v}\\s*=\\s*IIF\\s*\\(\\s*Empty`, "i");
+      end = Infinity;
+      for (const b of this.blocks) {
+        if (guard.test(b.inner) || iifAssign.test(b.inner)) {
+          end = b.region.end;
+          break; // blocks are in order, so the first one ends first
+        }
+      }
+      this.firstGuard.set(key, end);
+    }
+    return end <= position;
   }
-  return last;
+
+  /** The right-hand side of the last `SET @var = ...` before `position`, or undefined. */
+  lastAssignment(position: number, variable: string): string | undefined {
+    const key = variable.toLowerCase();
+    let list = this.assignments.get(key);
+    if (list === undefined) {
+      const re = new RegExp(`SET\\s+${esc(variable)}\\s*=\\s*([^\\n]*)`, "gi");
+      list = [];
+      for (const b of this.blocks) {
+        let last: string | undefined;
+        for (const m of b.inner.matchAll(re)) last = m[1];
+        if (last !== undefined) list.push({ end: b.region.end, rhs: last });
+      }
+      this.assignments.set(key, list);
+    }
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((list[mid] as { end: number }).end <= position) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo === 0 ? undefined : (list[lo - 1] as { rhs: string }).rhs;
+  }
 }
 
 function fallbackFix(ctx: CheckContext, region: ProtectedRegion): Proposal["fixes"] {
@@ -112,10 +150,11 @@ export const tokenFallbackCheck: Check = {
   name: "token-fallback",
   run(ctx) {
     const out: Proposal[] = [];
-    const blocks = blocksOf(ctx);
+    const blocks = new BlockIndex(blocksOf(ctx));
+    const urlSpans = urlAttributeSpans(ctx);
     for (const region of ctx.doc.regions) {
-      if (insideComment(ctx, region)) continue;
-      if (insideUrlAttribute(ctx, region)) continue;
+      if (insideAny(ctx.doc.comments, region.start, region.end)) continue;
+      if (insideAny(urlSpans, region.start, region.end)) continue;
       if (region.kind === "token") {
         out.push(
           missingFallback(
@@ -133,8 +172,8 @@ export const tokenFallbackCheck: Check = {
       const variable = VARIABLE_OUTPUT.exec(expr);
       if (variable) {
         const name = (variable[1] ?? variable[2]) as string;
-        if (isGuarded(blocks, region.start, name)) continue;
-        const rhs = lastAssignment(blocks, region.start, name);
+        if (blocks.guarded(region.start, name)) continue;
+        const rhs = blocks.lastAssignment(region.start, name);
         if (rhs === undefined) out.push(cannotDetermine(ctx, region));
         else if (DATA_SOURCE.test(rhs) && !/\bEmpty\s*\(/i.test(rhs))
           out.push(missingFallback(ctx, region, `The AMPscript output ${name}`));

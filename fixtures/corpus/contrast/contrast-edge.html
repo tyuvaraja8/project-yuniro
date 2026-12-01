@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge cases for the contrast check</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#767676;background-color:#ffffff;">
+      #767676 on white is 4.54 to 1: the lightest grey that passes at normal size. (passes)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#777777;background-color:#ffffff;">
+      #777777 on white is 4.48 to 1: one step lighter and it fails. (fails)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:24px;color:#949494;background-color:#ffffff;">
+      Large text at 3.03 to 1. (passes)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:24px;color:#959595;background-color:#ffffff;">
+      Large text at 2.99 to 1. (fails)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:14pt;font-weight:bold;color:#949494;background-color:#ffffff;">
+      14 point bold counts as large text. (passes)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#222222;background-color:#ffffff;">
+      <p style="margin:0;font-size:0.75em;">Twelve pixels written as 0.75em inside a 16 pixel cell. (too small)</p>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:0.875rem;color:#222222;background-color:#ffffff;">
+      0.875rem is 14 pixels. (passes)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#aaaaaa;background-color:#ffffff;">
+      <a href="https://www.example.com/page?utm_source=email&utm_medium=newsletter&utm_campaign=edge">A link inside a pale cell keeps the browser's own link color, so it is not judged.</a>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#aaaaaa;background-color:#ffffff;opacity:0.5;">
+      See-through text (opacity) cannot be judged. (skipped)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#ffffff;background-image:url('https://www.example.com/img/band.png');background-color:#ffffff;">
+      Text over a background image cannot be judged. (skipped)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:16px;color:#eeeeee;background:linear-gradient(#ffffff,#f0f0f0);">
+      Text over a gradient cannot be judged. (skipped)
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:12px 32px;font-family:Arial,sans-serif;font-size:14px;color:#444444;background-color:#ffffff;">
+      Brightleaf Goods, 100 Sample Street, Springfield 12345 &middot;
+      <a href="%%unsub_center_url%%" style="color:#0a4fd6;">Unsubscribe</a>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

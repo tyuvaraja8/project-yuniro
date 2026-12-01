@@ -43,3 +43,13 @@ by hand with the real network off, follow `docs/runbook.md`.
 - The network physically disconnected (see the runbook).
 - Deterministic advisory heuristics (SPEC section 10, option B) and a locally hosted model (option
   C) are not built: both wait for the owner's decision.
+
+## Phase 2 exit gate (SPEC section 18)
+
+| Gate | Where it is tested |
+| --- | --- |
+| A brand ruleset changes behavior with no code change | `packages/engine/src/checks/brand-rules.test.ts` (the same email under two brand settings: disabled and lowered rules, font size, contrast, clipping size, spam limits and phrases, leftover phrases, address text); `packages/engine/src/config/brand.test.ts` (the settings and their limits); `apps/server/src/brands.test.ts` (one server, two brand files, a different report for the same email, a bad brand file stops the start) |
+| Contrast verified on a sample corpus | `packages/engine/src/checks/contrast-corpus.test.ts` over `fixtures/corpus/contrast/` (a passing, a failing and an edge-case email with an oracle file; every expected ratio is recomputed by a separate WCAG implementation); `color.test.ts`; `a11y-depth.test.ts` |
+| Clipping verified on a sample corpus | `packages/engine/src/checks/clipping-corpus.test.ts` (emails built at exact sizes from 80 to 150 KB, multibyte text, the unsubscribe link before and after the cut, embedded images, brand sizes) |
+| Address, leftover text and spam checks beyond the basics | `packages/engine/src/checks/copy-depth.test.ts` |
+| Untrusted input cannot make the checks slow | `packages/engine/src/hostile-input.test.ts` (twenty-one worst-case 1 to 2 MB payloads, including unclosed AMPscript and Outlook blocks, many tables, headings, links, tokens and a 100-phrase brand, each analyzed in a few seconds); `packages/engine/src/patch/protection-index.test.ts` (the protected-region lookup against its definition on random cases) |
