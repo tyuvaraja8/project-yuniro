@@ -16,8 +16,8 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [x] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
 - [x] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample". _(the UI must close its EventSource when `complete` arrives, and read `stages.verdict` before showing a verdict; see decisions.md, M4)_
 - [x] **S10 Review queue + applied changes + HTML export** (no undo).
-- [ ] **S11 Advisory seam (offline)**: provider config guard and stub (done early, in the offline pass), plain-English summary template, egress test over the full flow, no online provider, no LLM calls. _(candidate: deterministic advisory heuristics; needs owner approval)_
-- [ ] **S12 Broken sample + demo script + offline bundle**: finish `fixtures/emails/broken-sample.html`, run `/run-broken-sample`, tune for zero false positives on negative controls, build the offline bundle and run the broken sample on it with the network disconnected (AC-10), rehearse the demo.
+- [x] **S11 Advisory seam (offline)**: provider config guard and stub (done early, in the offline pass), plain-English summary template, egress test over the full flow, no online provider, no LLM calls. _(candidate: deterministic advisory heuristics; needs owner approval)_
+- [x] **S12 Broken sample + demo script + offline bundle**: finish `fixtures/emails/broken-sample.html`, run `/run-broken-sample`, tune for zero false positives on negative controls, build the offline bundle and run the broken sample on it with the network disconnected (AC-10), rehearse the demo.
 
 ## Phase 2
 - [ ] Accessibility and spam checks beyond basics (contrast, heading order, size/clipping)

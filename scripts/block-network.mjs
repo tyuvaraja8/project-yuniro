@@ -7,6 +7,7 @@ import dgram from "node:dgram";
 import dns from "node:dns";
 import net from "node:net";
 import { stderr } from "node:process";
+import { URL } from "node:url";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1", "[::1]"]);
 const isLoopback = (host) =>
