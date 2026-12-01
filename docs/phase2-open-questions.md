@@ -12,3 +12,11 @@ plain "go with your defaults" is a valid answer.
 | Q4 | **Brand rule controls: can a brand raise a warning to a blocker?** I built "disable a rule" and "lower a rule's severity" only. | SPEC says a rule may lower its severity, never raise it; raising is a policy choice. | Keep it lower-only. |
 | Q5 | **Locked rules.** I made the unsubscribe check (CMP-001) impossible to disable or downgrade from a brand file, because it is a legal requirement. Should any other rule be locked (for example token and AMPscript errors), or should nothing be locked? | Policy. | Lock only CMP-001. |
 | Q6 | **Brand picker on the Analyze page.** I added a "Brand ruleset" choice (shown only when more than one brand file exists) and a `brand` field on the create request, so one server can serve several brands. | A small UI and API addition beyond the single configured brand. | Keep it. |
+| Q7 | **Placeholder words in the subject or preheader.** TXT-001 now reads the subject and the preheader too, so "Event date TBD" or "TODO" there is flagged (a warning). Keep that, or skip those two words in the subject and preheader? | Some subjects say "TBD" on purpose; it is the first thing a user sees, so noise there costs trust. | Keep it (it is a warning, and an unfinished subject is a real mistake far more often). |
+| Q8 | **Colors and sizes set in a `<style>` block.** The contrast and small-text checks read inline styles and attributes only, as emails are normally inlined before sending. Should they also resolve `<style>` classes and element rules? | It is more work and more ways to be wrong (cascade, media queries, dark mode); today the check skips what it cannot know, which means fewer false alarms but some misses. | Stay inline-only. |
+| Q9 | **Guided fixes: scope.** If you approve Q1, which kinds of value may the person supply: URL, alt text and subject only, or also preheader and button text? | Each added field is another edit the engine applies from typed text. | URL, alt text and subject only. |
+
+## What changed my mind on defaults during the build
+
+- The unsubscribe check is locked at two levels (the schema, and where findings are made), so even a raw brand object cannot switch it off.
+- Raising a rule's severity by brand stays off until you say otherwise (Q4), because the engine's own catalog says a rule may lower its severity, never raise it.
