@@ -48,6 +48,20 @@ function isChallenge(o: FetchObservation): boolean {
   return CHALLENGE_BODY.test(o.bodySnippet ?? "");
 }
 
+/**
+ * Gateway errors, Cloudflare 52x and anything carrying Retry-After or a CDN header are routinely
+ * transient or WAF-related, so they are not proof the page is dead (when unsure, do not block).
+ */
+function isTransient5xx(status: number, h: Record<string, string>): boolean {
+  if (status === 502 || status === 503 || status === 504) return true;
+  if (status >= 520 && status <= 526) return true;
+  return (
+    h["retry-after"] !== undefined ||
+    h["cf-ray"] !== undefined ||
+    (h["server"] ?? "").toLowerCase().includes("cloudflare")
+  );
+}
+
 const host = (url: string): string => {
   try {
     return new URL(url).hostname.toLowerCase();
@@ -121,7 +135,9 @@ export function classifyOutcome(o: FetchObservation): LinkResult {
     return BROKEN_4XX.has(status) ? { ...b, state: "broken" } : unverified(b, "bot-protection");
   }
   if (status >= 500 && status < 600) {
-    return isChallenge(o) ? unverified(b, "bot-protection") : { ...b, state: "broken" };
+    return isChallenge(o) || isTransient5xx(status, o.headers ?? {})
+      ? unverified(b, "bot-protection")
+      : { ...b, state: "broken" };
   }
   // non-standard codes such as 999 are anti-robot responses
   return unverified(b, status >= 600 ? "bot-protection" : "no-connection");

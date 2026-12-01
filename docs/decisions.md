@@ -94,6 +94,15 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - **Limits:** 16 requests at once, 2 per host, 20 ms between starts per host, 4 s per request, 30 s for a whole run (unfinished links become unverified timeouts). Results are cached by requested URL for an hour, and only definitive results (ok, ok-redirect, broken) are cached, so a timeout is retried next time.
 - **Soft 404 and landing capture:** as in SPEC Appendix C (title or main heading says not found, or under 20 visible words). Pages that are mostly JavaScript can look empty and get a LINK-011 warning; accepted because it is only a warning. The excerpt is stored and shown, and not used by any rule yet (the landing-page match needs a model).
 - **Recorded mode:** a JSON list of link results, validated against the schema; duplicate URLs (after decoding entities) are rejected.
+- **M3 review fixes (independent security review, all fixed test-first, `network/review.test.ts`):**
+  - A 502, 503, 504, Cloudflare 52x, or any 5xx carrying Retry-After or a Cloudflare header is now unverified (bot-protection), not broken. A plain 500, 501 or 505 stays broken. Reason: owner rule 10 ("when unsure, warn"); transient gateway errors are not proof a page is dead.
+  - The www probe sets `wwwHostResolves: true` only when the page really answered (a redirect loop or a long chain no longer counts), and `false` only when the name is proven missing; a www 404 or 5xx leaves it unset. This keeps the www fix from ever introducing a broken link.
+  - The safety list now also refuses IPv4-translated (SIIT) `::ffff:0:a.b.c.d`, `fec0::/10`, `2001:20::/28`, `3fff::/20`, `5f00::/16` and `192.88.99.0/24`; hosts with several trailing dots and one-label names (`metadata`, `intranet`) are refused.
+  - `createLinkChecker` can no longer be given an address policy or port list (they are dropped from its options); `acknowledgeEgress` must be exactly `true`; an unknown mode throws. Tests that need a loopback server call `createLiveChecker` directly.
+  - The transport strips credentials from the URL itself. 5xx results are not cached. The link cache is capped at 5000 entries, the limiter forgets idle hosts, and the caller's abort listener is removed after a run.
+  - `decodeEntities` also handles `&apos;`, `&#38;`, `&#x26;` and the other numeric forms.
+  - The architecture test now sees dynamic `import()` and `require()`, and the network-module lists add `worker_threads`, `cluster`, `vm`, `inspector` and subpaths. ESLint cannot see dynamic imports, so the architecture test is the guard for those.
+  - Logged, not changed: soft-404 false positives on JavaScript-rendered or thin pages (warning only, per Appendix C); a re-run where every other link is cached leaves a new missing name unverified (safe direction).
 
 ## Left to the builder (open; decide in the sessions noted, record the answer here)
 | Question | Decide in | Answer |

@@ -36,8 +36,8 @@ describe("classifyOutcome: HTTP status", () => {
     }
   });
 
-  it("5xx is broken, except when the response is a bot challenge", () => {
-    for (const s of [500, 501, 502, 503, 504])
+  it("5xx is broken, except a bot challenge or a transient gateway error (502, 503, 504; see review.test.ts)", () => {
+    for (const s of [500, 501])
       expect(classifyOutcome(obs({ finalStatus: s })).state, String(s)).toBe("broken");
     const challenge = classifyOutcome(
       obs({ finalStatus: 503, headers: { "cf-mitigated": "challenge" } }),

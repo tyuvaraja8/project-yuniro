@@ -36,6 +36,7 @@ function forbiddenIpv4(p: readonly number[]): boolean {
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 0 && c === 0) ||
     (a === 192 && b === 0 && c === 2) ||
+    (a === 192 && b === 88 && c === 99) || // 6to4 relay anycast
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
     (a === 198 && b === 51 && c === 100) ||
@@ -98,6 +99,12 @@ function forbiddenIpv6(g: readonly number[]): boolean {
   if (allZeroTo(6)) return forbiddenIpv4(v4Of(g6, g7));
   // IPv4-mapped ::ffff:a.b.c.d
   if (allZeroTo(5) && g5 === 0xffff) return forbiddenIpv4(v4Of(g6, g7));
+  // IPv4-translated (SIIT) ::ffff:0:a.b.c.d
+  if (allZeroTo(4) && g4 === 0xffff && g5 === 0) return forbiddenIpv4(v4Of(g6, g7));
+  if ((g0 & 0xffc0) === 0xfec0) return true; // site-local fec0::/10 (deprecated)
+  if (g0 === 0x2001 && (g1 & 0xfff0) === 0x20) return true; // ORCHID v2 2001:20::/28
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true; // documentation 3fff::/20
+  if (g0 === 0x5f00) return true; // SRv6 5f00::/16
   // NAT64 64:ff9b::/96 embeds an IPv4; the local-use /48 is refused outright
   if (g0 === 0x64 && g1 === 0xff9b)
     return g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 ? forbiddenIpv4(v4Of(g6, g7)) : true;
@@ -138,7 +145,7 @@ export function checkTarget(url: URL, options: TargetOptions = {}): TargetCheck 
       reason: `Port ${url.port} is not a normal web port, so it is not checked.`,
     };
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (host === "") return { ok: false, reason: "The link has no host." };
   const isLiteral = host.startsWith("[") || parseIpv4(host) !== null;
   if (isLiteral) {
@@ -146,7 +153,8 @@ export function checkTarget(url: URL, options: TargetOptions = {}): TargetCheck 
       ? { ok: true }
       : { ok: false, reason: `${host} is a private or local address, so it is not checked.` };
   }
-  if (INTERNAL_NAME.test(host)) {
+  // a public web host always has a dot; one-label names ("metadata", "intranet") are internal
+  if (INTERNAL_NAME.test(host) || !host.includes(".")) {
     return { ok: false, reason: `${host} is a local or internal name, so it is not checked.` };
   }
   return { ok: true };

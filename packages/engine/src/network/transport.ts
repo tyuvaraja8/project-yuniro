@@ -108,7 +108,9 @@ export function createHttpTransport(options: HttpTransportOptions = {}): Transpo
 
   return (req) =>
     new Promise<TransportResponse>((resolve, reject) => {
-      const { url } = req;
+      const url = new URL(req.url.href);
+      url.username = "";
+      url.password = "";
       const bareHost = url.hostname.replace(/^\[|\]$/g, "");
       if (isIP(bareHost) !== 0 && !policy(bareHost, bareHost)) {
         return reject(new TransportError("blocked", `${bareHost} is a private or local address`));

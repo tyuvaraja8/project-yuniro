@@ -10,8 +10,11 @@ export interface LinkCache {
   set(key: string, value: LinkResult, ttlMs: number): void;
 }
 
-export function createMemoryLinkCache(options: { now?: () => number } = {}): LinkCache {
+export function createMemoryLinkCache(
+  options: { now?: () => number; maxEntries?: number } = {},
+): LinkCache {
   const now = options.now ?? Date.now;
+  const maxEntries = options.maxEntries ?? 5000;
   const entries = new Map<string, { value: LinkResult; expires: number }>();
   return {
     get(key) {
@@ -24,7 +27,10 @@ export function createMemoryLinkCache(options: { now?: () => number } = {}): Lin
       return hit.value;
     },
     set(key, value, ttlMs) {
+      entries.delete(key);
       entries.set(key, { value, expires: now() + ttlMs });
+      // a Map iterates in insertion order, so the first key is the oldest
+      while (entries.size > maxEntries) entries.delete(entries.keys().next().value as string);
     },
   };
 }

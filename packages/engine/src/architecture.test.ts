@@ -12,8 +12,9 @@ function walk(dir: string): string[] {
   });
 }
 
+// static imports, dynamic import("x") and require("x") are all seen
 const importsOf = (file: string): string[] =>
-  [...readFileSync(file, "utf8").matchAll(/(?:from|import)\s+["']([^"']+)["']/g)].map(
+  [...readFileSync(file, "utf8").matchAll(/(?:from|import|require)\s*\(?\s*["']([^"']+)["']/g)].map(
     (m) => m[1] as string,
   );
 
@@ -51,7 +52,7 @@ describe("offline by construction (ADR-006)", () => {
   const outside = files.filter((f) => !inNetworkModule(f));
 
   const NETWORK_MODULES =
-    /^(node:)?(http|https|http2|net|tls|dns|dgram|child_process|undici|axios|got|node-fetch|ws|socket\.io(-client)?)(\/.*)?$/;
+    /^(node:)?(http|https|http2|net|tls|dns|dgram|child_process|worker_threads|cluster|vm|inspector|undici|axios|got|node-fetch|ws|socket\.io(-client)?)(\/.*)?$/;
   const NETWORK_CALLS =
     /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\bsendBeacon\b/;
 

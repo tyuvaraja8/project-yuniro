@@ -14,7 +14,15 @@ export * from "./ssrf.js";
 export * from "./transport.js";
 export * from "./types.js";
 
-export interface LinkCheckerDeps extends LiveCheckerOptions {
+/**
+ * What a caller may tune. The address policy and the allowed ports are deliberately NOT here: the
+ * safety rules cannot be widened through the factory. Tests that need a loopback server use
+ * `createLiveChecker` directly.
+ */
+export interface LinkCheckerDeps extends Omit<
+  LiveCheckerOptions,
+  "addressPolicy" | "allowedPorts"
+> {
   /** Recorded mode: the parsed contents of a recorded results file. */
   recorded?: unknown;
 }
@@ -38,14 +46,19 @@ export function createLinkChecker(
       return createRecordedChecker(parseRecordedResults(deps.recorded));
     }
     case "live": {
-      if (!config.acknowledgeEgress) {
+      if (config.acknowledgeEgress !== true) {
         throw new Error(
           'Live link checking sends requests to the hosts named in the email. Set "acknowledgeEgress": true to acknowledge that.',
         );
       }
-      const { recorded: _unused, ...live } = deps;
+      const { recorded: _unused, ...rest } = deps;
       void _unused;
+      const { addressPolicy: _p, allowedPorts: _a, ...live } = rest as LiveCheckerOptions;
+      void _p;
+      void _a;
       return createLiveChecker(live);
     }
+    default:
+      throw new Error(`Unknown link-check mode: ${String((config as { mode: unknown }).mode)}`);
   }
 }

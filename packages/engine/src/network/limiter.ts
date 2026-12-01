@@ -12,6 +12,8 @@ export interface LimiterOptions {
 
 export interface Limiter {
   run<T>(hostKey: string, task: () => Promise<T>): Promise<T>;
+  /** How many hosts the limiter still remembers (for tests). */
+  trackedHosts(): number;
 }
 
 interface Item {
@@ -49,10 +51,13 @@ export function createLimiter(options: LimiterOptions): Limiter {
       hostNext.set(item.key, now + options.perHostDelayMs);
       item.start();
     }
+    // forget hosts whose politeness gap has passed and that have nothing running
+    for (const [k, t] of hostNext) if (t <= now && !hostActive.has(k)) hostNext.delete(k);
     if (wake !== undefined) timer = setTimeout(pump, Math.max(0, wake - Date.now()));
   };
 
   return {
+    trackedHosts: () => new Set([...hostActive.keys(), ...hostNext.keys()]).size,
     run<T>(hostKey: string, task: () => Promise<T>): Promise<T> {
       return new Promise<T>((resolve, reject) => {
         queue.push({
@@ -64,7 +69,9 @@ export function createLimiter(options: LimiterOptions): Limiter {
               .then(resolve, reject)
               .finally(() => {
                 active -= 1;
-                hostActive.set(hostKey, (hostActive.get(hostKey) ?? 1) - 1);
+                const left = (hostActive.get(hostKey) ?? 1) - 1;
+                if (left <= 0) hostActive.delete(hostKey);
+                else hostActive.set(hostKey, left);
                 pump();
               });
           },

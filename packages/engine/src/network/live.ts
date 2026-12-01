@@ -39,7 +39,11 @@ const hostOf = (url: string): string => {
   }
 };
 
-const definitive = (r: LinkResult): boolean => r.state !== "unverified";
+/** Cached results: ok, ok-redirect, and a 4xx or missing-name broken. A 5xx may be transient. */
+const cacheable = (r: LinkResult): boolean =>
+  r.state === "ok" ||
+  r.state === "ok-redirect" ||
+  (r.state === "broken" && (r.status === undefined || r.status < 500));
 
 export function createLiveChecker(options: LiveCheckerOptions = {}): LinkChecker {
   const transport =
@@ -66,9 +70,10 @@ export function createLiveChecker(options: LiveCheckerOptions = {}): LinkChecker
     mode: "live",
     async check(requests, opts) {
       const ctl = new AbortController();
+      const onCallerAbort = (): void => ctl.abort();
       if (opts?.signal) {
         if (opts.signal.aborted) ctl.abort();
-        else opts.signal.addEventListener("abort", () => ctl.abort(), { once: true });
+        else opts.signal.addEventListener("abort", onCallerAbort, { once: true });
       }
       const deadline = setTimeout(() => ctl.abort(), cfg.deadlineMs);
 
@@ -112,16 +117,25 @@ export function createLiveChecker(options: LiveCheckerOptions = {}): LinkChecker
         const target = wwwUrl(result.url);
         if (!target) return result;
         const fr = await run(target);
+        const err = fr.observation.error;
         const probed = classifyOutcome({ ...fr.observation, resolverHealthy: evidence });
-        if (probed.state === "ok" || probed.state === "ok-redirect")
+        // "works" only when the page really answered: a redirect loop or a long chain is not proof
+        if (!err && probed.state === "ok") return { ...result, wwwHostResolves: true };
+        if (
+          !err &&
+          probed.state === "ok-redirect" &&
+          fr.observation.hops.length <= cfg.redirectLimit
+        )
           return { ...result, wwwHostResolves: true };
-        if (probed.state === "broken") return { ...result, wwwHostResolves: false };
+        // "does not exist" only for a name that is proven missing; a 404 or 5xx means it answers
+        if (err?.kind === "dns-notfound" && probed.state === "broken")
+          return { ...result, wwwHostResolves: false };
         return result;
       };
 
       const store = (result: LinkResult): void => {
         results.set(result.url, result);
-        if (definitive(result)) cache.set(result.url, result, cfg.cacheTtlMs);
+        if (cacheable(result)) cache.set(result.url, result, cfg.cacheTtlMs);
         opts?.onResult?.(result);
       };
 
@@ -152,10 +166,13 @@ export function createLiveChecker(options: LiveCheckerOptions = {}): LinkChecker
         }
       } finally {
         clearTimeout(deadline);
+        opts?.signal?.removeEventListener("abort", onCallerAbort);
       }
 
-      return requests.flatMap((r, i) => {
-        if (requests.findIndex((x) => x.url === r.url) !== i) return [];
+      const seen = new Set<string>();
+      return requests.flatMap((r) => {
+        if (seen.has(r.url)) return [];
+        seen.add(r.url);
         const hit = results.get(r.url);
         return hit ? [hit] : [];
       });

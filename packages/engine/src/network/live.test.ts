@@ -110,7 +110,9 @@ describe("createLiveChecker: logic (fake transport)", () => {
     const b = await createLiveChecker({ transport: no.transport, ...fast }).check([
       req(apex, true),
     ]);
-    expect(b[0]).toMatchObject({ state: "broken", wwwHostResolves: false });
+    // the www host answered (404), so it exists: the field stays unset rather than claiming false
+    expect(b[0]).toMatchObject({ state: "broken" });
+    expect(b[0]!.wwwHostResolves).toBeUndefined();
 
     const unsure = fake({
       [`HEAD ${apex}`]: resp(404),

@@ -273,10 +273,10 @@ describe("fetchLink: failures and retries", () => {
     expect(s.calls).toEqual([`HEAD ${A}`, `GET ${A}`, `GET ${A}`]);
   });
 
-  it("reports a persistent 5xx as the final status (the classifier calls it broken)", async () => {
-    const s = scripted({ [`HEAD ${A}`]: [resp(502)], [`GET ${A}`]: [resp(502)] });
+  it("reports a persistent 5xx as the final status (the classifier calls a plain 500 broken)", async () => {
+    const s = scripted({ [`HEAD ${A}`]: [resp(500)], [`GET ${A}`]: [resp(500)] });
     const { observation } = await fetchLink(A, deps(s.transport));
-    expect(observation.finalStatus).toBe(502);
+    expect(observation.finalStatus).toBe(500);
     expect(classifyOutcome({ ...observation, resolverHealthy: true }).state).toBe("broken");
   });
 

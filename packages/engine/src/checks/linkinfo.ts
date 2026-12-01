@@ -6,18 +6,22 @@ import { parseHttpUrl, type ParsedUrl } from "./url.js";
 
 const UNRESOLVED = "\u0000";
 
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&#x27;": "'",
+const NAMED: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
 };
+const NUMERIC: Record<number, string> = { 34: '"', 38: "&", 39: "'", 60: "<", 62: ">" };
 
 /** The URL as a browser sees it: HTML entities in the href decoded. Link results use this key. */
 export function decodeEntities(s: string): string {
-  return s.replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, (m) => ENTITIES[m.toLowerCase()] ?? m);
+  return s.replace(/&(?:([a-z]+)|#(\d+)|#x([0-9a-f]+));/gi, (m, name, dec, hex) => {
+    if (name !== undefined) return NAMED[name.toLowerCase()] ?? m;
+    const code = dec !== undefined ? Number(dec) : parseInt(hex as string, 16);
+    return NUMERIC[code] ?? m;
+  });
 }
 
 export type LinkKind = "exempt" | "anchor" | "placeholder" | "http" | "other";
