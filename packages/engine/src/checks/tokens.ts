@@ -31,6 +31,17 @@ function blocksOf(ctx: CheckContext): Block[] {
     }));
 }
 
+const URL_ATTRIBUTES = new Set(["href", "src", "action", "background", "poster"]);
+
+/** Tokens inside link and image URLs are by design (ids, keys); links handle them as "tokenized". */
+function insideUrlAttribute(ctx: CheckContext, region: ProtectedRegion): boolean {
+  return ctx.doc.tags.some((t) =>
+    t.attrs.some(
+      (a) => URL_ATTRIBUTES.has(a.name) && region.start >= a.valueStart && region.end <= a.valueEnd,
+    ),
+  );
+}
+
 function insideComment(ctx: CheckContext, region: ProtectedRegion): boolean {
   return ctx.doc.comments.some((c) => region.start >= c.start && region.end <= c.end);
 }
@@ -104,6 +115,7 @@ export const tokenFallbackCheck: Check = {
     const blocks = blocksOf(ctx);
     for (const region of ctx.doc.regions) {
       if (insideComment(ctx, region)) continue;
+      if (insideUrlAttribute(ctx, region)) continue;
       if (region.kind === "token") {
         out.push(
           missingFallback(

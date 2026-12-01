@@ -7,10 +7,12 @@ import {
 } from "./a11y.js";
 import { addressCheck, unsubscribeCheck } from "./compliance.js";
 import { imageChecks } from "./images.js";
+import { linkChecks } from "./links.js";
 import { sizeCheck, spamSignalsCheck } from "./spam.js";
 import { preheaderCheck, subjectCheck } from "./subject.js";
 import { leftoverTextCheck } from "./text.js";
 import { tokenFallbackCheck, tokenSyntaxCheck } from "./tokens.js";
+import { utmChecks } from "./utm.js";
 import type { Check } from "./types.js";
 
 export * from "./catalog.js";
@@ -35,4 +37,6 @@ export const allChecks: readonly Check[] = [
   textLegibilityCheck,
   spamSignalsCheck,
   sizeCheck,
+  ...linkChecks,
+  ...utmChecks,
 ];
