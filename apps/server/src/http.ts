@@ -1,0 +1,373 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import {
+  ApplyPatchesRequestSchema,
+  CreateAnalysisRequestSchema,
+  MAX_HTML_BYTES,
+  OverrideRequestSchema,
+  PatchStatusSchema,
+  type ApiError,
+} from "@yuniro/engine";
+import { RAW_HTML, RAW_JS } from "./raw.js";
+import { ServiceError, type AnalysisService } from "./service.js";
+import { ID_PATTERN } from "./storage/types.js";
+
+/**
+ * The thin HTTP layer: node:http only, no framework. It owns routing, body limits, the error
+ * contract and the local-server safety checks; every decision about an analysis is the service's.
+ */
+
+/** Raw request-body cap. JSON escaping can grow 2 MB of HTML, so this is a little generous; the
+ * exact 2 MB limit on the HTML itself is checked after parsing and answered with 413 too. */
+export const MAX_BODY_BYTES = MAX_HTML_BYTES * 2;
+
+export interface AppOptions {
+  service: AnalysisService;
+  host: string;
+  port: number;
+  /** Structured log lines: route, status and duration only, never content. */
+  log?: (entry: Record<string, unknown>) => void;
+}
+
+export interface App {
+  server: http.Server;
+  listen(): Promise<{ port: number }>;
+  close(): Promise<void>;
+}
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
+const RAW_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const EXPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: ApiError | { error: string },
+  ) {
+    super(String((body as { error: string }).error));
+  }
+}
+
+const hostname = (hostHeader: string): string => {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith("[")) return h.slice(0, h.indexOf("]") + 1);
+  return h.split(":")[0] ?? "";
+};
+
+function send(
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+  extra: Record<string, string> = {},
+): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(text),
+    ...extra,
+  });
+  res.end(text);
+}
+
+function sendText(
+  res: http.ServerResponse,
+  status: number,
+  type: string,
+  text: string,
+  extra: Record<string, string> = {},
+): void {
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    "Content-Type": type,
+    "Content-Length": Buffer.byteLength(text),
+    ...extra,
+  });
+  res.end(text);
+}
+
+/** Read the body, refusing early when it is too big (by its declared length or as it arrives). */
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"] ?? 0);
+    const tooLarge = (): HttpError =>
+      new HttpError(413, { error: "too_large", limitBytes: MAX_HTML_BYTES });
+    if (declared > MAX_BODY_BYTES) return reject(tooLarge());
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    req.on("data", (c: Buffer) => {
+      bytes += c.length;
+      if (bytes > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        req.pause();
+        reject(tooLarge());
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+const invalid = (fields: string[]): HttpError =>
+  new HttpError(400, { error: "invalid_input", fields });
+
+async function readJson(req: http.IncomingMessage): Promise<unknown> {
+  const type = (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") throw invalid(["content-type"]);
+  const text = await readBody(req);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw invalid(["body"]);
+  }
+}
+
+const fieldsOf = (issues: ReadonlyArray<{ path: PropertyKey[] }>): string[] => [
+  ...new Set(issues.map((i) => (i.path.length ? i.path.map(String).join(".") : "body"))),
+];
+
+function decode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new HttpError(404, { error: "not_found" });
+  }
+}
+
+export function createApp(options: AppOptions): App {
+  const { service } = options;
+  const log = options.log ?? ((): void => undefined);
+  const allowedHosts = new Set([...LOOPBACK_HOSTS, hostname(options.host)]);
+
+  async function streamEvents(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    id: string,
+    after: number,
+  ): Promise<void> {
+    await service.events(id, after); // 404 before any header is sent
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write("retry: 1000\n\n");
+
+    let closed = false;
+    let ticks = 0;
+    let wake: (() => void) | undefined;
+    const poke = (): void => {
+      ticks += 1;
+      const w = wake;
+      wake = undefined;
+      w?.();
+    };
+    req.on("close", () => {
+      closed = true;
+      poke();
+    });
+    const unsubscribe = service.subscribe(id, poke);
+    const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+
+    const write = async (chunk: string): Promise<void> => {
+      if (!res.write(chunk) && !closed) {
+        await new Promise<void>((r) => res.once("drain", () => r()));
+      }
+    };
+
+    let cursor = after;
+    try {
+      let complete = false;
+      while (!closed && !complete) {
+        const seen = ticks;
+        const batch = await service.events(id, cursor);
+        for (const { seq, event } of batch) {
+          await write(`id: ${seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
+          cursor = seq;
+          if (event.type === "complete") complete = true;
+        }
+        if (complete) break;
+        if (batch.length === 0 && !service.isRunning(id)) break; // the run ended without completing
+        if (ticks !== seen) continue; // something arrived while we were reading
+        await new Promise<void>((r) => {
+          wake = r;
+        });
+      }
+    } finally {
+      clearInterval(ping);
+      unsubscribe();
+      res.end();
+    }
+  }
+
+  async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<string> {
+    // local-server safety: only this machine's names, and no cross-site writes
+    if (!allowedHosts.has(hostname(req.headers.host ?? ""))) {
+      throw new HttpError(403, { error: "forbidden" });
+    }
+    const method = req.method ?? "GET";
+    const origin = req.headers.origin;
+    if (method !== "GET" && method !== "HEAD" && origin !== undefined) {
+      let originHost = "";
+      try {
+        originHost = new URL(origin).host.toLowerCase();
+      } catch {
+        /* an unparseable origin is refused below */
+      }
+      if (originHost !== (req.headers.host ?? "").toLowerCase()) {
+        throw new HttpError(403, { error: "forbidden" });
+      }
+    }
+
+    const url = new URL(req.url ?? "/", "http://local");
+    const parts = url.pathname.split("/").filter((p) => p !== "");
+
+    if (method === "GET" && parts.length === 0) {
+      res.writeHead(302, { ...SECURITY_HEADERS, Location: "/raw" });
+      res.end();
+      return "GET /";
+    }
+    if (method === "GET" && parts.length === 1 && parts[0] === "raw") {
+      sendText(res, 200, "text/html; charset=utf-8", RAW_HTML, {
+        "Content-Security-Policy": RAW_CSP,
+      });
+      return "GET /raw";
+    }
+    if (method === "GET" && parts.length === 1 && parts[0] === "raw.js") {
+      sendText(res, 200, "text/javascript; charset=utf-8", RAW_JS);
+      return "GET /raw.js";
+    }
+
+    if (parts[0] !== "api") throw new HttpError(404, { error: "not_found" });
+
+    if (method === "GET" && parts.length === 2 && parts[1] === "health") {
+      send(res, 200, service.health());
+      return "GET /api/health";
+    }
+
+    if (parts[1] !== "analyses") throw new HttpError(404, { error: "not_found" });
+
+    if (method === "POST" && parts.length === 2) {
+      const raw = await readJson(req);
+      const html = (raw as { html?: unknown } | null)?.html;
+      if (typeof html === "string" && Buffer.byteLength(html, "utf8") > MAX_HTML_BYTES) {
+        throw new HttpError(413, { error: "too_large", limitBytes: MAX_HTML_BYTES });
+      }
+      const parsed = CreateAnalysisRequestSchema.safeParse(raw);
+      if (!parsed.success) throw invalid(fieldsOf(parsed.error.issues));
+      const { id } = await service.create(parsed.data);
+      send(res, 201, { id }, { Location: `/api/analyses/${id}` });
+      return "POST /api/analyses";
+    }
+
+    const id = parts[2];
+    if (id === undefined || !ID_PATTERN.test(id)) throw new HttpError(404, { error: "not_found" });
+    const rest = parts.slice(3);
+
+    if (method === "GET" && rest.length === 0) {
+      send(res, 200, await service.get(id));
+      return "GET /api/analyses/:id";
+    }
+    if (method === "GET" && rest.length === 1 && rest[0] === "events") {
+      const header = req.headers["last-event-id"];
+      const fromQuery = url.searchParams.get("lastEventId");
+      const last = Number(Array.isArray(header) ? header[0] : (header ?? fromQuery ?? 0));
+      await streamEvents(req, res, id, Number.isInteger(last) && last > 0 ? last : 0);
+      return "GET /api/analyses/:id/events";
+    }
+    if (method === "GET" && rest.length === 1 && rest[0] === "export.html") {
+      sendText(res, 200, "text/html; charset=utf-8", await service.exportHtml(id), {
+        "Content-Security-Policy": EXPORT_CSP,
+        "Content-Disposition": 'inline; filename="email-preflight-report.html"',
+      });
+      return "GET /api/analyses/:id/export.html";
+    }
+    if (rest[0] === "overrides" && rest.length === 2) {
+      const findingId = decode(rest[1] as string);
+      if (method === "PUT") {
+        const parsed = OverrideRequestSchema.safeParse(await readJson(req));
+        if (!parsed.success) throw invalid(fieldsOf(parsed.error.issues));
+        send(res, 200, await service.setOverride(id, findingId, parsed.data.note));
+        return "PUT /api/analyses/:id/overrides/:findingId";
+      }
+      if (method === "DELETE") {
+        send(res, 200, await service.clearOverride(id, findingId));
+        return "DELETE /api/analyses/:id/overrides/:findingId";
+      }
+    }
+    if (rest[0] === "patches") {
+      if (method === "GET" && rest.length === 1) {
+        const stateParam = url.searchParams.get("state");
+        const state = stateParam === null ? undefined : PatchStatusSchema.safeParse(stateParam);
+        if (state && !state.success) throw invalid(["state"]);
+        send(res, 200, await service.listPatches(id, state?.data));
+        return "GET /api/analyses/:id/patches";
+      }
+      if (method === "POST" && rest.length === 2 && rest[1] === "apply") {
+        const parsed = ApplyPatchesRequestSchema.safeParse(await readJson(req));
+        if (!parsed.success) throw invalid(fieldsOf(parsed.error.issues));
+        send(res, 200, await service.applyPatches(id, parsed.data.patchIds));
+        return "POST /api/analyses/:id/patches/apply";
+      }
+      if (method === "POST" && rest.length === 3 && rest[2] === "dismiss") {
+        send(res, 200, await service.dismissPatch(id, decode(rest[1] as string)));
+        return "POST /api/analyses/:id/patches/:patchId/dismiss";
+      }
+    }
+    throw new HttpError(404, { error: "not_found" });
+  }
+
+  const server = http.createServer((req, res) => {
+    const started = Date.now();
+    route(req, res)
+      .then((name) =>
+        log({ event: "request", route: name, status: res.statusCode, ms: Date.now() - started }),
+      )
+      .catch((err: unknown) => {
+        if (res.headersSent) {
+          res.end();
+          return;
+        }
+        let status = 500;
+        let body: unknown = { error: "internal_error" };
+        if (err instanceof ServiceError || err instanceof HttpError) {
+          status = err.status;
+          body = err.body;
+        } else {
+          log({ event: "request_error", error: err instanceof Error ? err.message : String(err) });
+        }
+        const closeAfter: Record<string, string> = status === 413 ? { Connection: "close" } : {};
+        send(res, status, body, closeAfter);
+        log({ event: "request", status, ms: Date.now() - started });
+      });
+  });
+
+  return {
+    server,
+    listen: () =>
+      new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(options.port, options.host, () => {
+          resolve({ port: (server.address() as AddressInfo).port });
+        });
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}

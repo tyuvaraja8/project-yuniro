@@ -1,0 +1,413 @@
+import { randomBytes } from "node:crypto";
+import {
+  AnalysisSchema,
+  addOverride,
+  analyze,
+  applyPatches,
+  clearOverride,
+  dismissPatch,
+  linkRequestsFor,
+  type Analysis,
+  type ApiError,
+  type BrandConfig,
+  type CreateAnalysisRequest,
+  type Finding,
+  type LinkResult,
+  type Patch,
+  type PatchStatus,
+  type Report,
+  type StageName,
+  type StageState,
+  type StreamEvent,
+  type Verdict,
+} from "@yuniro/engine";
+import type { LinkChecker } from "@yuniro/engine/network";
+import { renderReport } from "./report.js";
+import { ID_PATTERN, type LoggedEvent, type Session, type Storage } from "./storage/types.js";
+
+export const VERSION = "0.1.0";
+
+/** An error the HTTP layer turns into the API's error contract (SPEC section 6). */
+export class ServiceError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409 | 413,
+    readonly body: ApiError,
+  ) {
+    super(body.error);
+    this.name = "ServiceError";
+  }
+}
+
+const notFound = (): ServiceError => new ServiceError(404, { error: "not_found" });
+
+export interface ServiceDeps {
+  storage: Storage;
+  checker: LinkChecker;
+  brand: BrandConfig;
+  now?: () => number;
+  newId?: () => string;
+  /** Structured log lines: ids, stages and durations only, never email content. */
+  log?: (entry: Record<string, unknown>) => void;
+}
+
+export interface PatchView extends Patch {
+  preview: { before: string; after: string };
+}
+
+export interface ApplyOutcome {
+  applied: Patch[];
+  rejected: Array<{ patchId: string; reason: string }>;
+  currentHtml: string;
+  patches: Patch[];
+  findings: Finding[];
+  verdict: Verdict;
+}
+
+export interface Health {
+  version: string;
+  linkCheckMode: LinkChecker["mode"];
+  storageMode: Storage["mode"];
+}
+
+export interface AnalysisService {
+  create(request: CreateAnalysisRequest): Promise<{ id: string; done: Promise<void> }>;
+  get(id: string): Promise<Analysis>;
+  events(id: string, afterSeq: number): Promise<LoggedEvent[]>;
+  isRunning(id: string): boolean;
+  /** Called whenever an event is appended for this analysis; returns an unsubscribe function. */
+  subscribe(id: string, listener: () => void): () => void;
+  setOverride(
+    id: string,
+    findingId: string,
+    note: string,
+  ): Promise<{ verdict: Verdict; finding: Finding }>;
+  clearOverride(id: string, findingId: string): Promise<{ verdict: Verdict; finding: Finding }>;
+  listPatches(id: string, state?: PatchStatus): Promise<PatchView[]>;
+  applyPatches(id: string, patchIds: string[]): Promise<ApplyOutcome>;
+  dismissPatch(id: string, patchId: string): Promise<Patch>;
+  exportHtml(id: string): Promise<string>;
+  health(): Health;
+}
+
+const STAGES: StageName[] = ["parse", "static", "links", "llm", "verdict"];
+const PROVISIONAL: Verdict = { result: "no-go", openBlockers: [], byCategory: {} };
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+export function createAnalysisService(deps: ServiceDeps): AnalysisService {
+  const { storage, checker, brand } = deps;
+  const now = deps.now ?? Date.now;
+  const newId = deps.newId ?? ((): string => randomBytes(16).toString("hex"));
+  const log = deps.log ?? ((): void => undefined);
+
+  // Per-instance bookkeeping for live connections and write ordering. This is not analysis state:
+  // everything about an analysis lives in the storage.
+  const running = new Set<string>();
+  const listeners = new Map<string, Set<() => void>>();
+  const locks = new Map<string, Promise<unknown>>();
+
+  const withLock = <T>(id: string, task: () => Promise<T>): Promise<T> => {
+    const run = (locks.get(id) ?? Promise.resolve()).then(task, task);
+    locks.set(
+      id,
+      run.catch(() => undefined),
+    );
+    return run;
+  };
+
+  const load = async (id: string): Promise<Session> => {
+    if (!ID_PATTERN.test(id)) throw notFound();
+    const s = await storage.get(id);
+    if (!s) throw notFound();
+    return s;
+  };
+
+  const emit = async (id: string, event: StreamEvent): Promise<void> => {
+    await storage.append(id, event);
+    for (const l of listeners.get(id) ?? []) l();
+  };
+
+  const toAnalysis = (s: Session): Analysis =>
+    AnalysisSchema.parse({
+      id: s.id,
+      createdAt: s.createdAt,
+      input: s.input,
+      stages: s.stages,
+      findings: s.findings,
+      links: s.links,
+      patches: s.state?.patches ?? [],
+      overrides: s.overrides,
+      verdict: s.verdict ?? PROVISIONAL,
+      currentHtml: s.state?.current ?? s.input.html,
+    });
+
+  /** Re-check the email in its current form and fold the report into the session. */
+  const rerun = (s: Session): Report => {
+    const report = analyze(
+      {
+        html: s.input.html,
+        ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
+        ...(s.input.preheader !== undefined ? { preheader: s.input.preheader } : {}),
+        brand,
+        links: s.links,
+      },
+      {
+        overrides: s.overrides,
+        ...(s.state ? { state: s.state } : {}),
+        previousFindings: s.findings,
+      },
+    );
+    s.state = report.state;
+    s.findings = [...report.findings, ...report.resolved];
+    s.verdict = report.verdict;
+    return report;
+  };
+
+  const setStage = async (id: string, name: StageName, patch: StageState): Promise<void> => {
+    await withLock(id, async () => {
+      const s = await load(id);
+      s.stages[name] = patch;
+      await storage.save(s);
+    });
+    await emit(id, { type: "stage", data: { name, ...patch } });
+  };
+
+  async function pipeline(id: string, startedAt: number): Promise<void> {
+    let current: StageName = "parse";
+    try {
+      const t0 = now();
+      await setStage(id, "parse", { state: "running" });
+      const base = await load(id);
+      await setStage(id, "parse", { state: "done", ms: now() - t0 });
+
+      // static: every deterministic check that needs no network
+      current = "static";
+      const t1 = now();
+      await setStage(id, "static", { state: "running" });
+      const staticFindings = await withLock(id, async () => {
+        const s = await load(id);
+        s.links = [];
+        rerun(s);
+        await storage.save(s);
+        return { findings: s.findings, verdict: s.verdict as Verdict };
+      });
+      await emit(id, { type: "findings", data: { findings: staticFindings.findings } });
+      await emit(id, { type: "verdict", data: staticFindings.verdict });
+      await setStage(id, "static", { state: "done", ms: now() - t1 });
+
+      // links
+      current = "links";
+      const requests = linkRequestsFor({
+        html: base.input.html,
+        ...(base.input.subject !== undefined ? { subject: base.input.subject } : {}),
+        ...(base.input.preheader !== undefined ? { preheader: base.input.preheader } : {}),
+        brand,
+      });
+      if (checker.mode === "off" || requests.length === 0) {
+        await setStage(id, "links", { state: "skipped", ms: 0 });
+      } else {
+        const t2 = now();
+        const total = requests.length;
+        let finished = 0;
+        await setStage(id, "links", { state: "running", progress: { done: 0, total } });
+        const chain: Promise<void>[] = [];
+        const results = await checker.check(requests, {
+          onResult: (r: LinkResult) => {
+            finished += 1;
+            const done = finished;
+            chain.push(
+              emit(id, { type: "link", data: r }).then(() =>
+                emit(id, {
+                  type: "stage",
+                  data: { name: "links", state: "running", progress: { done, total } },
+                }),
+              ),
+            );
+          },
+        });
+        await Promise.all(chain);
+
+        const before = new Map(staticFindings.findings.map((f) => [f.id, f]));
+        const after = await withLock(id, async () => {
+          const s = await load(id);
+          s.links = results;
+          s.stages.links = { state: "done", progress: { done: total, total }, ms: now() - t2 };
+          rerun(s);
+          await storage.save(s);
+          return { findings: s.findings, verdict: s.verdict as Verdict };
+        });
+        const changed = after.findings.filter((f) => !sameJson(f, before.get(f.id)));
+        if (changed.length > 0) await emit(id, { type: "findings", data: { findings: changed } });
+        if (!sameJson(after.verdict, staticFindings.verdict)) {
+          await emit(id, { type: "verdict", data: after.verdict });
+        }
+        await emit(id, {
+          type: "stage",
+          data: {
+            name: "links",
+            state: "done",
+            progress: { done: total, total },
+            ms: now() - t2,
+          },
+        });
+      }
+
+      // advisory stage: absent in Phase 1 (ADR-006)
+      await setStage(id, "llm", { state: "skipped", ms: 0 });
+      current = "verdict";
+      await setStage(id, "verdict", { state: "done", ms: 0 });
+    } catch (err) {
+      log({ event: "stage_failed", id, stage: current, error: (err as Error).message });
+      await setStage(id, current, { state: "failed" }).catch(() => undefined);
+    } finally {
+      await withLock(id, async () => {
+        const s = await load(id);
+        s.complete = true;
+        await storage.save(s);
+      }).catch(() => undefined);
+      const elapsedMs = now() - startedAt;
+      await emit(id, { type: "complete", data: { elapsedMs } }).catch(() => undefined);
+      running.delete(id);
+      log({ event: "analysis_complete", id, elapsedMs });
+    }
+  }
+
+  return {
+    async create(request) {
+      const id = newId();
+      const startedAt = now();
+      const session: Session = {
+        id,
+        createdAt: new Date(startedAt).toISOString(),
+        input: {
+          html: request.html,
+          ...(request.subject !== undefined ? { subject: request.subject } : {}),
+          ...(request.preheader !== undefined ? { preheader: request.preheader } : {}),
+          profile: "sfmc",
+          llmEnabled: false, // reserved: there is no advisory stage in Phase 1
+        },
+        stages: Object.fromEntries(STAGES.map((n) => [n, { state: "pending" }])) as Record<
+          StageName,
+          StageState
+        >,
+        links: [],
+        overrides: [],
+        state: null,
+        findings: [],
+        verdict: null,
+        complete: false,
+      };
+      await storage.create(session);
+      running.add(id);
+      log({ event: "analysis_created", id });
+      return { id, done: pipeline(id, startedAt) };
+    },
+
+    async get(id) {
+      return toAnalysis(await load(id));
+    },
+
+    async events(id, afterSeq) {
+      await load(id);
+      return storage.events(id, afterSeq);
+    },
+
+    isRunning: (id) => running.has(id),
+
+    subscribe(id, listener) {
+      const set = listeners.get(id) ?? new Set<() => void>();
+      set.add(listener);
+      listeners.set(id, set);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) listeners.delete(id);
+      };
+    },
+
+    setOverride: (id, findingId, note) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        const target = s.findings.find((f) => f.id === findingId && f.status !== "resolved");
+        if (!target) throw notFound();
+        if (note.trim() === "") {
+          throw new ServiceError(400, { error: "invalid_input", fields: ["note"] });
+        }
+        s.overrides = addOverride(s.overrides, findingId, note, new Date(now()).toISOString());
+        rerun(s);
+        await storage.save(s);
+        return {
+          verdict: s.verdict as Verdict,
+          finding: s.findings.find((f) => f.id === findingId) as Finding,
+        };
+      }),
+
+    clearOverride: (id, findingId) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.overrides.some((o) => o.findingId === findingId)) throw notFound();
+        s.overrides = clearOverride(s.overrides, findingId);
+        rerun(s);
+        await storage.save(s);
+        return {
+          verdict: s.verdict as Verdict,
+          finding: s.findings.find((f) => f.id === findingId) as Finding,
+        };
+      }),
+
+    async listPatches(id, state) {
+      const s = await load(id);
+      return (s.state?.patches ?? [])
+        .filter((p) => state === undefined || p.state === state)
+        .map((p) => ({ ...p, preview: { before: p.expected, after: p.replacement } }));
+    },
+
+    applyPatches: (id, patchIds) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.state) throw notFound();
+        const result = applyPatches(s.state, patchIds);
+        if (result.rejected.some((r) => r.reason === "unknown-patch")) throw notFound();
+        const rejected = result.rejected.map((r) => ({ patchId: r.patchId, reason: r.reason }));
+        if (result.applied.length === 0) {
+          throw new ServiceError(409, {
+            error: "patch_conflict",
+            conflictsWith: [...new Set(result.rejected.flatMap((r) => r.conflictsWith ?? []))],
+            rejected,
+          });
+        }
+        s.state = result.state;
+        rerun(s);
+        await storage.save(s);
+        return {
+          applied: result.applied,
+          rejected,
+          currentHtml: (s.state as NonNullable<Session["state"]>).current,
+          patches: [...(s.state as NonNullable<Session["state"]>).patches],
+          findings: s.findings,
+          verdict: s.verdict as Verdict,
+        };
+      }),
+
+    dismissPatch: (id, patchId) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        const patch = s.state?.patches.find((p) => p.id === patchId);
+        if (!s.state || !patch) throw notFound();
+        if (patch.state !== "proposed") {
+          throw new ServiceError(409, {
+            error: "patch_conflict",
+            rejected: [{ patchId, reason: "not-proposed" }],
+          });
+        }
+        s.state = dismissPatch(s.state, patchId);
+        await storage.save(s);
+        return s.state.patches.find((p) => p.id === patchId) as Patch;
+      }),
+
+    async exportHtml(id) {
+      return renderReport(toAnalysis(await load(id)));
+    },
+
+    health: () => ({ version: VERSION, linkCheckMode: checker.mode, storageMode: storage.mode }),
+  };
+}
