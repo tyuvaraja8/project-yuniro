@@ -91,33 +91,91 @@ export const spamSignalsCheck: Check = {
 };
 
 const KB = 1024;
+const encoder = new TextEncoder();
+const byteLength = (text: string): number => encoder.encode(text).length;
+
+/** Where the first unsubscribe link or string starts (a character offset), if the email has one. */
+function firstUnsubscribe(ctx: CheckContext): number | undefined {
+  const inComment = (start: number, end: number): boolean =>
+    ctx.doc.comments.some((c) => start >= c.start && end <= c.end);
+  const found: number[] = [];
+  for (const r of ctx.doc.regions) {
+    if (
+      r.kind === "system" &&
+      r.name?.toLowerCase() === "unsub_center_url" &&
+      !inComment(r.start, r.end)
+    ) {
+      found.push(r.start);
+    }
+  }
+  const brandUnsub = ctx.brand.utm.allowlist.filter((e) => /unsub/i.test(e));
+  for (const l of ctx.doc.links) {
+    if (/unsubscribe/i.test(l.text) || brandUnsub.includes((l.href.value ?? "").trim())) {
+      found.push(l.start);
+    }
+  }
+  return found.length > 0 ? Math.min(...found) : undefined;
+}
+
+/** Bytes taken by images embedded in the HTML itself as data: addresses. */
+function embeddedImageBytes(html: string): number {
+  let total = 0;
+  for (const m of html.matchAll(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi)) {
+    total += m[0].length;
+  }
+  return total;
+}
 
 export const sizeCheck: Check = {
   name: "size",
   run(ctx) {
-    const bytes = new TextEncoder().encode(ctx.doc.html).length;
-    const kb = Math.round((bytes / KB) * 10) / 10;
+    const html = ctx.doc.html;
+    const bytes = byteLength(html);
     const { warnKb, clipKb } = ctx.brand.size;
+    if (bytes < warnKb * KB) return [];
+
+    const kb = Math.round((bytes / KB) * 10) / 10;
+    const embedded = embeddedImageBytes(html);
+    const embeddedNote =
+      embedded >= 5 * KB
+        ? ` Embedded ${embedded >= 2 * 5 * KB ? "images take" : "image takes"} up about ${Math.round(embedded / KB)} KB of that, so linking the images instead would shrink it.`
+        : "";
+    const evidence: Record<string, unknown> = {
+      bytes,
+      ...(embedded >= 5 * KB ? { embeddedImageBytes: embedded } : {}),
+    };
+
     if (bytes >= clipKb * KB) {
+      const at = firstUnsubscribe(ctx);
+      const clipped = at !== undefined ? byteLength(html.slice(0, at)) >= clipKb * KB : undefined;
+      const fate =
+        clipped === undefined
+          ? "."
+          : clipped
+            ? ", including the unsubscribe link."
+            : ". The unsubscribe link comes before that point, so it stays.";
       return [
         propose(
           "SPAM-002",
           docEnd(ctx),
-          `The email is ${kb} KB. Gmail clips emails over about ${clipKb} KB, so the end (including the unsubscribe link) will be cut off.`,
-          { evidence: { level: "clipped", bytes } },
+          `The email is ${kb} KB. Gmail clips emails over about ${clipKb} KB, so everything after that point will be cut off${fate}${embeddedNote}`,
+          {
+            evidence: {
+              ...evidence,
+              level: "clipped",
+              ...(clipped === undefined ? {} : { unsubscribeClipped: clipped }),
+            },
+          },
         ),
       ];
     }
-    if (bytes >= warnKb * KB) {
-      return [
-        propose(
-          "SPAM-002",
-          docEnd(ctx),
-          `The email is ${kb} KB, close to the ${clipKb} KB point where Gmail starts cutting emails off.`,
-          { evidence: { level: "near-limit", bytes } },
-        ),
-      ];
-    }
-    return [];
+    return [
+      propose(
+        "SPAM-002",
+        docEnd(ctx),
+        `The email is ${kb} KB, close to the ${clipKb} KB point where Gmail starts cutting emails off.${embeddedNote}`,
+        { evidence: { ...evidence, level: "near-limit" } },
+      ),
+    ];
   },
 };

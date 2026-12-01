@@ -1,0 +1,72 @@
+{
+  "contrast-pass.html": {
+    "findings": []
+  },
+  "contrast-fail.html": {
+    "findings": [
+      {
+        "contains": "color:#999999",
+        "kind": "contrast",
+        "foreground": "#999999",
+        "background": "#ffffff",
+        "required": 4.5
+      },
+      {
+        "contains": "font-size:11px",
+        "kind": "font-size",
+        "size": 11
+      },
+      {
+        "contains": "color:#ff9999",
+        "kind": "contrast",
+        "foreground": "#ff9999",
+        "background": "#ffe4e1",
+        "required": 4.5
+      },
+      {
+        "contains": "rgba(0,0,0,0.35)",
+        "kind": "contrast",
+        "foreground": "rgba(0,0,0,0.35)",
+        "background": "#ffffff",
+        "required": 4.5
+      },
+      {
+        "contains": "<h2",
+        "kind": "contrast",
+        "foreground": "#cccccc",
+        "background": "#ffffff",
+        "required": 3
+      },
+      {
+        "contains": "color:#335577",
+        "kind": "contrast",
+        "foreground": "#335577",
+        "background": "#003366",
+        "required": 4.5
+      }
+    ]
+  },
+  "contrast-edge.html": {
+    "findings": [
+      {
+        "contains": "color:#777777",
+        "kind": "contrast",
+        "foreground": "#777777",
+        "background": "#ffffff",
+        "required": 4.5
+      },
+      {
+        "contains": "color:#959595",
+        "kind": "contrast",
+        "foreground": "#959595",
+        "background": "#ffffff",
+        "required": 3
+      },
+      {
+        "contains": "font-size:0.75em",
+        "kind": "font-size",
+        "size": 12
+      }
+    ]
+  }
+}
