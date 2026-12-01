@@ -9,9 +9,9 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [x] **S1 Scaffold**: npm workspaces, TypeScript, vitest, lint/format, `npm run check`, folder layout from CLAUDE.md. Resolve S1 rows in decisions.md. _(done in M1; server and UI framework rows stay open until M4/M5)_
 - [x] **S2 Schema + parser**: zod schemas (Finding, Patch, Analysis). Parser with exact offsets for links, images, text blocks, headings, tables; protected regions for AMPscript, tokens, mso conditionals. Tests prove offsets round-trip. _(subject/preheader are inputs, not parsed from HTML; unterminated-attribute-quote detection is open, see decisions.md)_
 - [x] **S3 Patch model**: apply, conflict detection, revalidate (stale). Golden, property and AC-4 tests: AMPscript and conditionals byte-identical. _(no undo)_
-- [ ] **S4 Deterministic checks (batch 1)**: SFMC profile; links (format rule, exempt list, empty/placeholder/http/staging/whitespace, suspicious flags); UTMs; tokens + fallbacks; subject/preheader; alt text; unsubscribe. Fixtures for pass / fail / edge / not-provided.
+- [x] **S4 Deterministic checks (batch 1)**: SFMC profile; links (format rule, exempt list, empty/placeholder/http/staging/whitespace, suspicious flags); UTMs; tokens + fallbacks; subject/preheader; alt text; unsubscribe. Fixtures for pass / fail / edge / not-provided.
 - [ ] **S5 Network checks**: HEAD-then-GET, redirect chain, https downgrade, landing capture, soft-404, cache, concurrency/politeness, `unverified` states. Mock network in tests.
-- [ ] **S6 Verdict + overrides**: go/no-go, blast-radius ranking, category breakdown, override with note, live recalculation.
+- [x] **S6 Verdict + overrides**: go/no-go, blast-radius ranking, category breakdown, override with note, live recalculation.
 - [ ] **S7 API + streaming**: create/fetch analysis, stage stream (parse, static, links n/m, LLM, verdict), override endpoints, fix-queue endpoints, export endpoint, in-memory state.
 - [ ] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
 - [ ] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample".
