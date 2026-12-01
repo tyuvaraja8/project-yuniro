@@ -12,8 +12,8 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [x] **S4 Deterministic checks (batch 1)**: SFMC profile; links (format rule, exempt list, empty/placeholder/http/staging/whitespace, suspicious flags); UTMs; tokens + fallbacks; subject/preheader; alt text; unsubscribe. Fixtures for pass / fail / edge / not-provided.
 - [x] **S5 Link checking (offline first)**: link-checker port with modes `off` (default), `recorded`, `live` (opt-in, needs acknowledgeEgress); classifier, token resolver from brand samples, fetcher with SSRF guard, HEAD-then-GET, redirect chain, https downgrade, landing capture, soft-404, cache, concurrency/politeness, `unverified` states. Mock network in tests; the egress test stays green with the default mode.
 - [x] **S6 Verdict + overrides**: go/no-go, blast-radius ranking, category breakdown, override with note, live recalculation.
-- [ ] **S7 API + streaming**: create/fetch analysis, stage stream (parse, static, links n/m, advisory, verdict), override endpoints, fix-queue endpoints, export endpoint, self-hosted Node server, in-memory and local-file stores.
-- [ ] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
+- [x] **S7 API + streaming**: create/fetch analysis, stage stream (parse, static, links n/m, advisory, verdict), override endpoints, fix-queue endpoints, export endpoint, self-hosted Node server, in-memory and local-file stores.
+- [x] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
 - [ ] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample".
 - [ ] **S10 Review queue + applied changes + HTML export** (no undo).
 - [ ] **S11 Advisory seam (offline)**: provider config guard and stub (done early, in the offline pass), plain-English summary template, egress test over the full flow, no online provider, no LLM calls. _(candidate: deterministic advisory heuristics; needs owner approval)_
