@@ -20,7 +20,10 @@ describe("AppConfigSchema (the offline switches)", () => {
   });
 
   it("accepts the recorded mode without any acknowledgement (it makes no request)", () => {
-    expect(AppConfigSchema.safeParse({ linkCheck: { mode: "recorded" } }).success).toBe(true);
+    expect(
+      AppConfigSchema.safeParse({ linkCheck: { mode: "recorded", recordedFile: "links.json" } })
+        .success,
+    ).toBe(true); // a recorded run now names its results file (M4), see below
   });
 
   it("refuses live link checking unless the operator explicitly acknowledges the egress", () => {
@@ -56,5 +59,32 @@ describe("AppConfigSchema (the offline switches)", () => {
     expect(
       AppConfigSchema.safeParse({ storage: { mode: "memory", ttlSeconds: 86400 } }).success,
     ).toBe(true);
+  });
+
+  it("serves on loopback port 3000 with the example brand by default", () => {
+    const c = AppConfigSchema.parse({});
+    expect(c.server).toEqual({ host: "127.0.0.1", port: 3000 });
+    expect(c.brand).toBe("example-brand");
+  });
+
+  it("accepts a valid port and rejects out-of-range or fractional ports", () => {
+    expect(AppConfigSchema.safeParse({ server: { port: 8080 } }).success).toBe(true);
+    expect(AppConfigSchema.safeParse({ server: { port: 0 } }).success).toBe(true); // 0 = any free port (tests)
+    for (const port of [-1, 65536, 80.5])
+      expect(AppConfigSchema.safeParse({ server: { port } }).success, String(port)).toBe(false);
+  });
+
+  it("recorded link checking needs a recordedFile", () => {
+    expect(AppConfigSchema.safeParse({ linkCheck: { mode: "recorded" } }).success).toBe(false);
+    expect(
+      AppConfigSchema.safeParse({
+        linkCheck: { mode: "recorded", recordedFile: "fixtures/emails/broken-sample.links.json" },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("brand names are plain file names (no path separators)", () => {
+    for (const brand of ["../x", "a/b", "a\\b", ""])
+      expect(AppConfigSchema.safeParse({ brand }).success, brand).toBe(false);
   });
 });

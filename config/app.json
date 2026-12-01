@@ -1,4 +1,6 @@
 {
+  "brand": "example-brand",
+  "server": { "host": "127.0.0.1", "port": 3100 },
   "linkCheck": { "mode": "off", "acknowledgeEgress": false },
   "storage": { "mode": "memory", "ttlSeconds": 3600 }
 }

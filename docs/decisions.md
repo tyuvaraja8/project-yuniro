@@ -104,6 +104,32 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
   - The architecture test now sees dynamic `import()` and `require()`, and the network-module lists add `worker_threads`, `cluster`, `vm`, `inspector` and subpaths. ESLint cannot see dynamic imports, so the architecture test is the guard for those.
   - Logged, not changed: soft-404 false positives on JavaScript-rendered or thin pages (warning only, per Appendix C); a re-run where every other link is cached leaves a new missing name unverified (safe direction).
 
+## My call, made while building M4 (builder's choices; confirm or overrule)
+- **Server framework: plain `node:http`, no framework** (owner chose this at the M4 kickoff). About 350 lines of routing; no new dependency in the offline bundle. It lives in `apps/server/`, which holds the HTTP layer, the analysis service and the stores; the engine gained only config fields and one schema enum value.
+- **Bundling:** `npm run build:server` uses `rolldown` (already installed as a dependency of Vite; now declared as a dev dependency) to bundle the server into `dist/server.mjs`. `npm start` builds and runs it. No environment variables; the optional first argument is the project root that holds `config/`.
+- **Port:** the shipped `config/app.json` uses 3100 (3000 was in use on the owner's machine). The schema default stays 3000. The server binds to `127.0.0.1` unless `server.host` is changed.
+- **Config added:** `server.host`, `server.port` (0 = any free port, for tests), `brand` (a file name in `config/brands/`), `linkCheck.recordedFile` (required for recorded mode). A recorded run reads that file once at startup.
+- **Stages and events:** parse, static, links (n of m, `skipped` when the mode is `off` or no link needs a check), advisory (always `skipped`, no LLM), verdict. Static findings and a first verdict are sent before any link result. After link results arrive the checks re-run once; only findings that changed are sent again, so a client upserts by id. A finding that stops applying once link results arrive is kept with status `resolved`.
+- **Event log and replay:** every event goes to the analysis's log in the store with a gapless sequence number (the SSE `id`). A stream replays from `Last-Event-ID` (or `?lastEventId=`), follows live events and closes after `complete`. Only the first run is logged; later changes (overrides, fixes) come back in their own responses, so a stream never needs to stay open after `complete`.
+- **File store purges on start** (SPEC section 20 says so, even though section 9 of the streaming text speaks of surviving a restart; the deployment checklist wins). Only folders named like analysis ids are removed; any other file in the data directory is left alone. Sessions are written atomically.
+- **Apply semantics:** `POST .../patches/apply` applies every patch that is valid and reports the rest in `rejected`. It answers 404 if any id is unknown and 409 `patch_conflict` (with `rejected` and `conflictsWith`) if nothing could be applied. Dismissing a patch that is not proposed is a 409. There is no undo.
+- **Errors:** the SPEC contract (400, 404, 409, 413) plus 403 `forbidden` (wrong Host or Origin) and 500 `internal_error`. HTML over 2 MB is 413 whether it is caught by the body cap (4 MB raw, refused by declared length before reading) or after parsing.
+- **Local-server safety (a web page open in the owner's browser must not be able to drive it):** the `Host` header must be a loopback name or the configured host (stops DNS rebinding); a write carrying an `Origin` from another host is refused (stops cross-site posts); writes must be `application/json`; every response is `no-store`, `nosniff`, no referrer; the raw page and the export carry a strict content-security policy. There are no CORS headers.
+- **Raw data page** at `/raw` (and `/` redirects there until the polished UI exists in M5): plain `<pre>` blocks fed by the same JSON API, script served from the same origin, everything written with `textContent`.
+- **Export:** a single self-contained page with no script and no remote asset; every piece of text from the email or from an override note is HTML-escaped.
+- **Before the first static pass finishes,** `GET /api/analyses/:id` returns a provisional `no-go` with no open blockers and `stages.verdict.state: "pending"`; a client must read the stage, never treat that as a verdict.
+
+- **M4 review fixes (independent review, fixed test-first in `apps/server/src/hardening.test.ts`):**
+  - The event stream always sends `complete` (it re-reads the log once more before closing a stream whose run just ended), stops waiting when a slow client disconnects, and uses the response's close event to release its timer and listener.
+  - The file store treats an unreadable `session.json` as missing and removes it (one damaged folder no longer stops the purge), skips a half-written log line, reads the log in line with writes, and keeps the next sequence number in memory instead of re-reading the whole log for every event.
+  - Logs carry only the kind of error, never its message (a message can quote the email).
+  - Link and progress events are written in the order the results arrived.
+  - The raw body cap is 12 MB (six times the HTML limit, the worst case for JSON escaping); a declared length above it is refused without reading, and the connection is closed after a 413. Request, header and keep-alive timeouts are set explicitly.
+  - A malformed request target is a 400; a wildcard bind address (`0.0.0.0`, `::`) is never accepted as a Host name; a non-loopback `server.host` logs a warning at startup.
+  - Clearing an override whose finding is gone is a 404.
+  - Added tests for: user actions while links run (applied fix, dismissal and override survive the final re-run), hostile Origin on writes that carry no body, a foreign Host on the stream and the export, and an export built from an email full of hostile markup.
+  - Logged, not changed: a client that ignores `complete` and reconnects gets an immediate empty stream each second (the raw page closes on `complete`; the polished UI in M5 must too); the diff sent after the links stage is computed against the static findings, so a fix applied during the run can cause some findings to be sent twice (harmless); there is no cap on parallel large requests (a local tool).
+
 ## Left to the builder (open; decide in the sessions noted, record the answer here)
 | Question | Decide in | Answer |
 |---|---|---|

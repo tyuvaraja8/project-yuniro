@@ -11,6 +11,12 @@ const LinkCheckSchema = z
   .object({
     mode: z.enum(["off", "recorded", "live"]).default("off"),
     acknowledgeEgress: z.boolean().default(false),
+    /** Recorded mode: a JSON list of link results to read (no request is made). */
+    recordedFile: z.string().min(1).optional(),
+  })
+  .refine((c) => c.mode !== "recorded" || c.recordedFile !== undefined, {
+    message: 'recorded link checking needs a "recordedFile"',
+    path: ["recordedFile"],
   })
   .refine((c) => c.mode !== "live" || c.acknowledgeEgress, {
     message:
@@ -30,7 +36,21 @@ const StorageSchema = z
     path: ["dataDir"],
   });
 
+const ServerSchema = z.object({
+  /** Loopback by default: the product is reachable from this machine only. */
+  host: z.string().min(1).default("127.0.0.1"),
+  /** 0 means "any free port" (tests). */
+  port: z.number().int().min(0).max(65535).default(3000),
+});
+
 export const AppConfigSchema = z.object({
+  /** File name (no path) of a brand ruleset in config/brands/. */
+  brand: z
+    .string()
+    .min(1)
+    .refine((b) => !/[\\/]/.test(b), { message: "a brand is a file name, not a path" })
+    .default("example-brand"),
+  server: ServerSchema.default({ host: "127.0.0.1", port: 3000 }),
   linkCheck: LinkCheckSchema.default({ mode: "off", acknowledgeEgress: false }),
   storage: StorageSchema.default({ mode: "memory", ttlSeconds: 3600 }),
 });

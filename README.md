@@ -30,6 +30,8 @@ npm install
 | `npm run lint`      | ESLint plus a Prettier check                                    |
 | `npm run check`     | Typecheck + lint + test. This is the gate; run it before commit |
 | `npm run format`    | Rewrite files with Prettier                                     |
+| `npm run build:server` | Bundle the server into `dist/server.mjs` (one file)           |
+| `npm start`         | Build the server bundle and start it (config in `config/app.json`) |
 
 To run one package's tests: `npx vitest run packages/engine`.
 
@@ -41,6 +43,9 @@ None are needed. There are no API keys, tokens or accounts anywhere in the produ
 | Setting | Values | Shipped default |
 | --- | --- | --- |
 | `linkCheck.mode` | `off` (no requests; links shown as "not verified"), `recorded` (results read from a file), `live` (real requests; also needs `linkCheck.acknowledgeEgress: true`) | `off` |
+| `server.host`, `server.port` | Where the server listens (loopback only unless you change the host) | `127.0.0.1`, `3100` |
+| `brand` | Which `config/brands/<name>.json` ruleset to use | `example-brand` |
+| `linkCheck.recordedFile` | Recorded mode only: the JSON file of link results | none |
 | `storage.mode` | `memory` (nothing written to disk) or `file` (needs `storage.dataDir`) | `memory` |
 | `storage.ttlSeconds` | 1 to 86400 | `3600` |
 
@@ -49,10 +54,25 @@ provider and any provider that is not on this machine or a private network.
 
 ## Local run
 
-The self-hosted server arrives with the API (M4): one Node.js process serving the API, the event
-stream and the UI, with the in-memory store. Until then everything runs as library code under tests.
-The test suite includes an egress test that blocks every network primitive while the whole engine
-flow runs.
+```powershell
+npm start
+```
+
+This bundles the server and starts one Node.js process on `http://127.0.0.1:3100` (change
+`server.port` in `config/app.json` if it is taken). It makes no network request. Open
+`http://127.0.0.1:3100/raw` for the raw data page: paste an email, press Analyze, and watch every
+stage, finding, link result and fix arrive. The polished screens arrive in M5.
+
+The API (SPEC section 6): `POST /api/analyses`, `GET /api/analyses/:id`,
+`GET /api/analyses/:id/events` (Server-Sent Events; reconnect with `Last-Event-ID` to replay what you
+missed), `PUT` and `DELETE /api/analyses/:id/overrides/:findingId`, `GET /api/analyses/:id/patches`,
+`POST /api/analyses/:id/patches/apply`, `POST /api/analyses/:id/patches/:patchId/dismiss`,
+`GET /api/analyses/:id/export.html` and `GET /api/health`.
+
+The server only answers requests addressed to this machine (it checks the `Host` and `Origin`
+headers), so a web page you have open cannot talk to it. The test suite includes an egress test that
+blocks every network primitive while the whole engine flow runs, and a second one that proves the
+server opens no connection except to itself.
 
 ## Checking links
 
@@ -80,7 +100,14 @@ packages/engine/src/
   checks/    the 33 deterministic rules (one file per family), rule catalog, runner
   verdict/   verdict, ranking by blast radius, overrides
   analyze.ts the engine front door: analyze(input, { overrides, state })
-  network/ llm/   later milestones
+  network/   link-checker port (off, recorded, live) and the only socket code
+  llm/       provider guard and stub
+apps/server/src/
+  storage/   storage interface, in-memory store, local file store
+  service.ts the analysis pipeline, events, overrides, fixes, export
+  http.ts    node:http routes, body limits, error contract, local-server safety
+  report.ts  the self-contained HTML export;  raw.ts the raw data page
+  main.ts    reads config/, builds everything and starts;  bin.ts the entry point
 config/      models.json (stub provider), brands/example-brand.json
 fixtures/    synthetic SFMC templates (fixtures/sfmc, byte-exact) and the broken sample plus clean
              emails with expected findings and stubbed link results (fixtures/emails)

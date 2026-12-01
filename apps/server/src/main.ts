@@ -1,0 +1,128 @@
+import { readFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import {
+  AppConfigSchema,
+  BrandConfigSchema,
+  ModelsConfigSchema,
+  type AppConfig,
+} from "@yuniro/engine";
+import { createLinkChecker } from "@yuniro/engine/network";
+import { createApp, type App } from "./http.js";
+import { createAnalysisService, type AnalysisService } from "./service.js";
+import { createFileStorage } from "./storage/file.js";
+import { createMemoryStorage } from "./storage/memory.js";
+import type { Storage } from "./storage/types.js";
+
+export interface StartOptions {
+  /** The project root that holds `config/`. */
+  root: string;
+  /** Settings to override after the file is read (tests use `{ server: { port: 0 } }`). */
+  overrides?: Partial<{ server: Partial<AppConfig["server"]> }>;
+  log?: (entry: Record<string, unknown>) => void;
+}
+
+export interface Running {
+  app: App;
+  service: AnalysisService;
+  storage: Storage;
+  config: AppConfig;
+  port: number;
+  close(): Promise<void>;
+}
+
+async function readJson(path: string, what: string): Promise<unknown> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new Error(`Cannot read ${what} at ${path}.`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what} at ${path} is not valid JSON.`);
+  }
+}
+
+function explain(
+  what: string,
+  error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> },
+): Error {
+  const first = error.issues[0];
+  const where = first && first.path.length > 0 ? ` (${first.path.map(String).join(".")})` : "";
+  return new Error(`${what} is not valid${where}: ${first?.message ?? "unknown problem"}.`);
+}
+
+/** Read the configuration, build the offline pieces and start listening. */
+export async function startServer(options: StartOptions): Promise<Running> {
+  const configDir = join(options.root, "config");
+  const log = options.log ?? ((entry) => void process.stderr.write(JSON.stringify(entry) + "\n"));
+
+  const appRaw = await readJson(join(configDir, "app.json"), "config/app.json");
+  const appParsed = AppConfigSchema.safeParse(appRaw);
+  if (!appParsed.success) throw explain("config/app.json", appParsed.error);
+  const config: AppConfig = {
+    ...appParsed.data,
+    server: { ...appParsed.data.server, ...(options.overrides?.server ?? {}) },
+  };
+
+  // the provider guard: refuses any hosted model before anything starts
+  const modelsParsed = ModelsConfigSchema.safeParse(
+    await readJson(join(configDir, "models.json"), "config/models.json"),
+  );
+  if (!modelsParsed.success) throw explain("config/models.json", modelsParsed.error);
+
+  const brandParsed = BrandConfigSchema.safeParse(
+    await readJson(join(configDir, "brands", `${config.brand}.json`), `brand "${config.brand}"`),
+  );
+  if (!brandParsed.success) throw explain(`brand "${config.brand}"`, brandParsed.error);
+
+  const resolve = (p: string): string => (isAbsolute(p) ? p : join(options.root, p));
+
+  let recorded: unknown;
+  if (config.linkCheck.mode === "recorded") {
+    recorded = await readJson(
+      resolve(config.linkCheck.recordedFile as string),
+      "the recorded link results",
+    );
+  }
+  const checker = createLinkChecker(config.linkCheck, recorded !== undefined ? { recorded } : {});
+
+  const ttlMs = config.storage.ttlSeconds * 1000;
+  const storage =
+    config.storage.mode === "file"
+      ? await createFileStorage({ dir: resolve(config.storage.dataDir as string), ttlMs })
+      : createMemoryStorage({ ttlMs });
+
+  const service = createAnalysisService({ storage, checker, brand: brandParsed.data, log });
+  const app = createApp({ service, host: config.server.host, port: config.server.port, log });
+  const { port } = await app.listen();
+
+  const sweep = setInterval(() => void storage.purgeExpired().catch(() => undefined), 60_000);
+  sweep.unref();
+
+  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(config.server.host)) {
+    log({
+      event: "warning",
+      message:
+        "server.host is not a loopback address: other machines on the network can reach this server.",
+    });
+  }
+  log({
+    event: "started",
+    port,
+    linkCheckMode: checker.mode,
+    storageMode: storage.mode,
+  });
+  return {
+    app,
+    service,
+    storage,
+    config,
+    port,
+    close: async () => {
+      clearInterval(sweep);
+      await app.close();
+    },
+  };
+}

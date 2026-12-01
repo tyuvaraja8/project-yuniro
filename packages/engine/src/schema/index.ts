@@ -202,9 +202,11 @@ export const OverrideRequestSchema = z.object({ note: z.string().trim().min(1) }
 export const ApplyPatchesRequestSchema = z.object({ patchIds: z.array(z.string().min(1)).min(1) });
 
 export const ApiErrorSchema = z.object({
-  error: z.enum(["invalid_input", "not_found", "patch_conflict", "too_large"]),
+  error: z.enum(["invalid_input", "not_found", "patch_conflict", "too_large", "forbidden"]),
   fields: z.array(z.string()).optional(),
   conflictsWith: z.array(z.string()).optional(),
+  /** Patches that could not be applied, with the reason (409). */
+  rejected: z.array(z.object({ patchId: z.string(), reason: z.string() })).optional(),
   limitBytes: z.number().optional(),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
