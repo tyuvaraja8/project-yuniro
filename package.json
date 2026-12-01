@@ -16,7 +16,8 @@
     "start": "npm run build && node dist/server.mjs",
     "build:web": "node scripts/build-web.mjs",
     "build": "npm run build:server && npm run build:web",
-    "demo": "npm run build && node dist/server.mjs . --app-config config/demo.app.json"
+    "demo": "npm run build && node dist/server.mjs . --app-config config/demo.app.json",
+    "bundle": "node scripts/make-bundle.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

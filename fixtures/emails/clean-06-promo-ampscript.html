@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Member savings at Brightleaf Goods</title>
+<style type="text/css">
+  body { margin: 0; padding: 0; background-color: #f4f4f4; }
+  table { border-collapse: collapse; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @name, @tier, @offerText, @offerCode, @promoUrl
+  SET @name = AttributeValue("FirstName")
+  IF Empty(@name) THEN
+    SET @name = "friend"
+  ENDIF
+  SET @tier = AttributeValue("Tier")
+  IF @tier == "gold" THEN
+    SET @offerText = "25% off"
+    SET @offerCode = "GOLD25"
+  ELSEIF @tier == "silver" THEN
+    SET @offerText = "20% off"
+    SET @offerCode = "SILVER20"
+  ELSE
+    SET @offerText = "15% off"
+    SET @offerCode = "WELCOME15"
+  ENDIF
+  SET @promoUrl = "https://www.example.com/member-savings?utm_source=email&utm_medium=promo&utm_campaign=member_savings"
+]%%
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Use your member code at checkout before Sunday night.</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:12px;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      Trouble viewing this email? <a href="%%view_email_url%%" style="color:#444444;">View it in your browser</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/member-savings-hero.jpg" width="600" height="280" alt="A flat lay of linen shirts, canvas shoes and a straw hat" style="display:block;border:0;width:100%;"></td>
+  </tr>
+  <tr>
+    <td align="center" bgcolor="#14532d" style="padding:24px 32px;background-color:#14532d;font-family:Arial,sans-serif;font-size:18px;line-height:26px;color:#ffffff;">
+      <h1 style="margin:0 0 8px 0;font-size:28px;line-height:34px;color:#ffffff;">Members save %%=v(@offerText)=%% this week</h1>
+      Hello, %%=v(@name)=%%. Use code <strong>%%=v(@offerCode)=%%</strong> at checkout.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px 24px 32px;">
+      <a href="%%=RedirectTo(@promoUrl)=%%" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;text-decoration:none;border-radius:4px;">Shop member savings</a>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px;"><img src="https://www.example.com/img/divider.png" width="536" height="2" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td><img src="https://www.example.com/img/spacer.gif" width="1" height="20" alt="" style="display:block;border:0;"></td>
+  </tr>
+  <tr>
+    <td style="padding:0 32px 16px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h2 style="margin:0 0 8px 0;font-size:20px;line-height:26px;color:#111111;">How it works</h2>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Add anything you like to your bag, then enter your member code on the checkout page. The saving applies to full-price items and ends on Sunday night.</p>
+      <p style="margin:0 0 12px 0;font-size:16px;line-height:24px;">Read the <a href="https://www.example.com/member-savings/terms?utm_source=email&utm_medium=promo&utm_campaign=member_savings" style="color:#0a4fd6;">member savings terms</a> for the full details, or visit our <a href="https://www.example.com/help/promo-codes?utm_source=email&utm_medium=promo&utm_campaign=member_savings" style="color:#0a4fd6;">promo code help page</a> if your code does not work.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:24px 32px;background-color:#f2f2f2;font-family:Arial,sans-serif;font-size:14px;line-height:20px;color:#444444;">
+      You are receiving this email because you are a Brightleaf Goods member.<br>
+      Brightleaf Goods, 100 Sample Street, Examplecity, EX 12345<br>
+      <a href="%%unsub_center_url%%" style="color:#444444;">Unsubscribe</a>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+<img src="https://www.example.com/open?sk=%%_subscriberkey%%" width="1" height="1" alt="" style="display:block;border:0;">
+</body>
+</html>

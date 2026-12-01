@@ -1,0 +1,18 @@
+{
+  "verdict": "go",
+  "findings": [],
+  "notFlagged": [
+    { "spanText": "%%=v(@name)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=v(@orderNumber)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=v(@trackingNumber)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=v(@carrier)=%%", "ruleIds": ["TOK-001", "TOK-002"] },
+    { "spanText": "%%=RedirectTo(@trackUrl)=%%", "ruleIds": ["LINK-001", "LINK-003", "LINK-012", "UTM-001", "TOK-001"] },
+    { "spanText": "<!--[if mso]>", "ruleIds": ["TOK-002", "A11Y-004"] },
+    { "spanText": "https://help.example.com/shipping-times", "ruleIds": ["LINK-001", "LINK-002", "LINK-009", "UTM-001"] },
+    { "spanText": "https://shop.example.com/new-arrivals", "ruleIds": ["LINK-001", "LINK-002", "UTM-001"] },
+    { "spanText": "%%unsub_center_url%%", "ruleIds": ["CMP-001", "LINK-001", "UTM-001", "TOK-001"] },
+    { "spanText": "100 Sample Street, Examplecity, EX 12345", "ruleIds": ["CMP-002"] },
+    { "spanText": "img/spacer.gif", "ruleIds": ["IMG-001", "IMG-002"] },
+    { "spanText": "img/divider.png", "ruleIds": ["IMG-001", "IMG-002"] }
+  ]
+}

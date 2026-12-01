@@ -1,0 +1,21 @@
+[
+  {
+    "url": "https://www.example.com/member-savings/terms?utm_source=email&utm_medium=promo&utm_campaign=member_savings",
+    "state": "ok-redirect",
+    "status": 200,
+    "chain": [
+      "https://www.example.com/member-savings/terms/?utm_source=email&utm_medium=promo&utm_campaign=member_savings"
+    ],
+    "domainChanged": false,
+    "httpsDowngrade": false
+  },
+  {
+    "url": "https://www.example.com/help/promo-codes?utm_source=email&utm_medium=promo&utm_campaign=member_savings",
+    "state": "unverified",
+    "status": 403,
+    "chain": [],
+    "domainChanged": false,
+    "httpsDowngrade": false,
+    "unverifiedReason": "bot-protection"
+  }
+]
