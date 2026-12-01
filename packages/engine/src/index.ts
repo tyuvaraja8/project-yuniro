@@ -1,5 +1,10 @@
 export * from "./schema/index.js";
 export * from "./parser/index.js";
 export * from "./patch/index.js";
+export * from "./verdict/index.js";
+export * from "./analyze.js";
+export * from "./config/brand.js";
+export { allChecks, RULE_CATALOG, RULE_IDS } from "./checks/index.js";
+export type { Check, CheckContext, Proposal } from "./checks/index.js";
 export { sfmcProfile } from "./profiles/sfmc.js";
 export type { PlatformProfile } from "./profiles/types.js";
