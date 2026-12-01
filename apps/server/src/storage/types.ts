@@ -4,6 +4,7 @@ import type {
   LinkResult,
   Override,
   PatchState,
+  RankingEntry,
   StageName,
   StageState,
   StreamEvent,
@@ -26,6 +27,7 @@ export interface Session {
   state: PatchState | null;
   findings: Finding[];
   verdict: Verdict | null;
+  ranking: RankingEntry[];
   complete: boolean;
 }
 

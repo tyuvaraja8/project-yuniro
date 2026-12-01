@@ -9,6 +9,7 @@ import {
 import { createLinkChecker } from "@yuniro/engine/network";
 import { createApp, type App } from "./http.js";
 import { createAnalysisService, type AnalysisService } from "./service.js";
+import { loadStaticFiles } from "./static.js";
 import { createFileStorage } from "./storage/file.js";
 import { createMemoryStorage } from "./storage/memory.js";
 import type { Storage } from "./storage/types.js";
@@ -16,6 +17,10 @@ import type { Storage } from "./storage/types.js";
 export interface StartOptions {
   /** The project root that holds `config/`. */
   root: string;
+  /** The settings file, relative to `root` (default `config/app.json`; the demo uses another). */
+  appConfig?: string;
+  /** The built web app (default `dist/web` under `root`). */
+  webDir?: string;
   /** Settings to override after the file is read (tests use `{ server: { port: 0 } }`). */
   overrides?: Partial<{ server: Partial<AppConfig["server"]> }>;
   log?: (entry: Record<string, unknown>) => void;
@@ -56,11 +61,13 @@ function explain(
 /** Read the configuration, build the offline pieces and start listening. */
 export async function startServer(options: StartOptions): Promise<Running> {
   const configDir = join(options.root, "config");
+  const resolvePath = (p: string): string => (isAbsolute(p) ? p : join(options.root, p));
   const log = options.log ?? ((entry) => void process.stderr.write(JSON.stringify(entry) + "\n"));
 
-  const appRaw = await readJson(join(configDir, "app.json"), "config/app.json");
+  const appFile = options.appConfig ?? "config/app.json";
+  const appRaw = await readJson(resolvePath(appFile), appFile);
   const appParsed = AppConfigSchema.safeParse(appRaw);
-  if (!appParsed.success) throw explain("config/app.json", appParsed.error);
+  if (!appParsed.success) throw explain(appFile, appParsed.error);
   const config: AppConfig = {
     ...appParsed.data,
     server: { ...appParsed.data.server, ...(options.overrides?.server ?? {}) },
@@ -95,7 +102,14 @@ export async function startServer(options: StartOptions): Promise<Running> {
       : createMemoryStorage({ ttlMs });
 
   const service = createAnalysisService({ storage, checker, brand: brandParsed.data, log });
-  const app = createApp({ service, host: config.server.host, port: config.server.port, log });
+  const staticFiles = await loadStaticFiles(options.webDir ?? join(options.root, "dist", "web"));
+  const app = createApp({
+    service,
+    host: config.server.host,
+    port: config.server.port,
+    staticFiles,
+    log,
+  });
   const { port } = await app.listen();
 
   const sweep = setInterval(() => void storage.purgeExpired().catch(() => undefined), 60_000);

@@ -167,7 +167,16 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   const notProvided: Array<"subject" | "preheader"> = [];
   if (blank(input.subject)) notProvided.push("subject");
   if (blank(input.preheader)) notProvided.push("preheader");
-  const verdict = computeVerdict(findings, overrides, { notProvided });
+  const computed = computeVerdict(findings, overrides, { notProvided });
+
+  const ranked = rankBlockers(findings, doc);
+  // open blockers are listed in ranked order, so a viewer never has to rank anything itself
+  const open = new Set(computed.openBlockers);
+  const order = ranked.map((r) => r.finding.id).filter((id) => open.has(id));
+  const verdict: Verdict = {
+    ...computed,
+    openBlockers: [...order, ...computed.openBlockers.filter((id) => !order.includes(id))],
+  };
 
   const now = new Set(findings.map((f) => f.id));
   const resolved = (options.previousFindings ?? [])
@@ -189,7 +198,7 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
     patches: state.patches as Patch[],
     state,
     verdict,
-    ranked: rankBlockers(findings, doc),
+    ranked,
     notProvided,
     exemptLinks,
     issues: doc.issues,

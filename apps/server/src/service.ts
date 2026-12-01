@@ -138,6 +138,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       patches: s.state?.patches ?? [],
       overrides: s.overrides,
       verdict: s.verdict ?? PROVISIONAL,
+      ranking: s.ranking,
+      appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
 
@@ -160,6 +162,11 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     s.state = report.state;
     s.findings = [...report.findings, ...report.resolved];
     s.verdict = report.verdict;
+    s.ranking = report.ranked.map((r) => ({
+      findingId: r.finding.id,
+      rank: r.rank,
+      reason: r.reason,
+    }));
     return report;
   };
 
@@ -297,6 +304,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         state: null,
         findings: [],
         verdict: null,
+        ranking: [],
         complete: false,
       };
       await storage.create(session);
