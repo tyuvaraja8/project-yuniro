@@ -69,7 +69,12 @@ export function buildPreview(html: string, findings: readonly Finding[]): string
   for (const at of [...marks.keys()].sort((a, b) => b - a)) {
     marked = `${marked.slice(0, at)} data-pf="${marks.get(at)}"${marked.slice(at)}`;
   }
+  // after the email's doctype, so the preview does not fall into quirks mode
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(marked)?.[0] ?? "";
   return (
-    `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">` + PREVIEW_STYLE + marked
+    doctype +
+    `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">` +
+    PREVIEW_STYLE +
+    marked.slice(doctype.length)
   );
 }

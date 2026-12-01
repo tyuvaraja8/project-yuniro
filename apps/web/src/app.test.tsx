@@ -21,6 +21,7 @@ interface Fake {
   api: Api;
   calls: Array<[string, ...unknown[]]>;
   emit(m: StreamMessage): void;
+  fail(): void;
   closed(): number;
   set(analysis: Analysis, patches?: PatchView[]): void;
 }
@@ -34,6 +35,7 @@ function fake(
   let queue = patches;
   const calls: Fake["calls"] = [];
   let handler: ((m: StreamMessage) => void) | undefined;
+  let failHandler: (() => void) | undefined;
   let closes = 0;
   const api: Api = {
     create: async (input) => {
@@ -67,8 +69,9 @@ function fake(
     },
     health: async () => health,
     sample: async () => ({ html: "<p>sample</p>", subject: "Sub", preheader: "Pre" }),
-    stream: (_url, onMessage) => {
+    stream: (_url, onMessage, onError) => {
       handler = onMessage;
+      failHandler = onError;
       return () => {
         closes += 1;
       };
@@ -80,6 +83,7 @@ function fake(
     api,
     calls,
     emit: (m) => handler?.(m),
+    fail: () => failHandler?.(),
     closed: () => closes,
     set: (a, p) => {
       analysis = a;
@@ -384,5 +388,186 @@ describe("the review queue and applied changes", () => {
       () => text(root).includes("No fixes have been applied yet."),
       "the empty applied page",
     );
+  });
+});
+
+describe("the banner and the session (review fixes)", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const runningGo = () =>
+    makeAnalysis({
+      stages: {
+        parse: { state: "done" },
+        static: { state: "done" },
+        links: { state: "running", progress: { done: 1, total: 4 } },
+        llm: { state: "pending" },
+        verdict: { state: "pending" },
+      },
+    });
+  const finalNoGo = () => {
+    const { analysis } = twoBlockers();
+    return analysis;
+  };
+
+  it("never shows a final verdict from data that was loaded before the run completed", async () => {
+    const f = fake(runningGo());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict='checking']"), "the checking banner");
+    // the final data takes a moment to arrive
+    const realGet = f.api.get;
+    f.api.get = async (id) => {
+      await sleep(150);
+      return realGet(id);
+    };
+    f.set(finalNoGo());
+    f.emit({ id: 9, type: "complete", data: { elapsedMs: 5 } });
+    await sleep(60);
+    // still the old data: the banner must not claim a final GO
+    expect(root.querySelector("[data-verdict='go']")).toBeNull();
+    expect(root.querySelector("[data-verdict='checking']")).not.toBeNull();
+    await waitFor(() => root.querySelector("[data-verdict='no-go']"), "the final NO-GO");
+  });
+
+  it("does not present a plain GO when a stage failed", async () => {
+    const analysis = makeAnalysis({
+      stages: {
+        parse: { state: "done" },
+        static: { state: "done" },
+        links: { state: "failed" },
+        llm: { state: "skipped" },
+        verdict: { state: "pending" },
+      },
+    });
+    const root = mount(fake(analysis).api);
+    const banner = await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    await waitFor(
+      () => root.querySelector("[data-stage=links]")?.getAttribute("data-state") === "failed",
+      "stages",
+    );
+    expect(banner.getAttribute("data-verdict")).toBe("incomplete");
+    expect(text(root)).toMatch(/INCOMPLETE/);
+    expect(root.querySelector("[data-verdict='go']")).toBeNull();
+  });
+
+  it("takes the blocker count from the server's list and shows no count of its own for warnings", async () => {
+    const { analysis } = twoBlockers();
+    const root = mount(fake(analysis).api);
+    const banner = await waitFor(() => root.querySelector(".banner-detail"), "the banner detail");
+    expect(banner.textContent).toContain("2 blockers");
+    expect(banner.textContent).not.toMatch(/warning/);
+  });
+
+  it("opens the analysis named by the address when the address changes", async () => {
+    const A = "a".repeat(32);
+    const B = "b".repeat(32);
+    const one = makeAnalysis({
+      id: A,
+      findings: [makeFinding("fa", { message: "In analysis A" })],
+      verdict: { result: "no-go", openBlockers: ["fa"], byCategory: {} },
+      ranking: [{ findingId: "fa", rank: 1, reason: "r" }],
+    });
+    const two = makeAnalysis({
+      id: B,
+      findings: [makeFinding("fb", { message: "In analysis B" })],
+      verdict: { result: "no-go", openBlockers: ["fb"], byCategory: {} },
+      ranking: [{ findingId: "fb", rank: 1, reason: "r" }],
+    });
+    const f = fake(one);
+    f.api.get = async (id) => (id === B ? two : one);
+    const root = mount(f.api, `#/?id=${A}`);
+    await waitFor(() => text(root).includes("In analysis A"), "analysis A");
+    window.location.hash = `#/?id=${B}`;
+    await waitFor(
+      () => text(root).includes("In analysis B"),
+      "analysis B after the address changed",
+    );
+    expect(text(root)).not.toContain("In analysis A");
+  });
+
+  it("clearing the form also clears the analysis from the address", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    (root.querySelector("details.input-panel") as HTMLDetailsElement).open = true;
+    const clear = [...root.querySelectorAll("button")].find((b) => b.textContent === "Clear")!;
+    clear.click();
+    await waitFor(() => !window.location.hash.includes("id="), "the id to leave the address");
+    await waitFor(() => !root.querySelector("[data-verdict]"), "the results to go");
+  });
+
+  it("applies a fix once even if the button is clicked twice in a row", async () => {
+    const { analysis, patches } = twoBlockers();
+    const f = fake(analysis, patches);
+    const root = mount(f.api);
+    await waitFor(() => root.querySelectorAll(".blockers li").length === 2, "blockers");
+    const fix = buttons(root.querySelector(".blockers li") as HTMLElement, "Fix")[0]!;
+    fix.click();
+    fix.click();
+    await waitFor(() => f.calls.some((c) => c[0] === "apply"), "apply call");
+    await sleep(80);
+    expect(f.calls.filter((c) => c[0] === "apply")).toHaveLength(1);
+  });
+
+  it("follows the newest Analyze when two creates finish out of order", async () => {
+    const first = "1".repeat(32);
+    const second = "2".repeat(32);
+    const f = fake(makeAnalysis());
+    let releaseFirst: (v: { id: string }) => void = () => undefined;
+    let n = 0;
+    f.api.create = () =>
+      ++n === 1 ? new Promise((r) => (releaseFirst = r)) : Promise.resolve({ id: second });
+    const seen: string[] = [];
+    const realGet = f.api.get;
+    f.api.get = async (id) => {
+      seen.push(id);
+      return realGet(id);
+    };
+    const root = mount(f.api, "");
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await sleep(20);
+    const analyze = root.querySelector("#analyze") as HTMLButtonElement;
+    analyze.click();
+    analyze.click();
+    await waitFor(
+      () => window.location.hash.includes(second),
+      "the second analysis in the address",
+    );
+    releaseFirst({ id: first });
+    await sleep(120);
+    expect(window.location.hash).toContain(second);
+    expect(seen).not.toContain(first);
+  });
+
+  it("drops the interrupted-connection notice when events start arriving again", async () => {
+    const f = fake(runningGo());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict='checking']"), "the banner");
+    f.fail();
+    await waitFor(() => text(root).includes("live connection was interrupted"), "the notice");
+    f.emit({ id: 3, type: "stage", data: {} });
+    await waitFor(
+      () => !text(root).includes("live connection was interrupted"),
+      "the notice to go",
+    );
+  });
+
+  it("keeps the selection in the queue when applying fails", async () => {
+    const { analysis } = twoBlockers();
+    const patches = [makePatch("p1", "a")];
+    const f = fake(analysis, patches);
+    f.api.apply = async () => {
+      throw new ApiError(409, { error: "patch_conflict" });
+    };
+    const root = mount(f.api, `#/queue?id=${ID}`);
+    const box = await waitFor(
+      () => root.querySelector("input[type=checkbox]") as HTMLInputElement | null,
+      "the row",
+    );
+    box.click();
+    await waitFor(() => buttons(root, "Apply selection (1)")[0], "selection");
+    const b = buttons(root, "Apply selection (1)")[0]!;
+    b.click();
+    await waitFor(() => root.querySelector("[role=alert]"), "the error");
+    await waitFor(() => !buttons(root, "Apply all")[0]!.disabled, "buttons free");
+    expect(buttons(root, "Apply selection (1)")).toHaveLength(1);
   });
 });

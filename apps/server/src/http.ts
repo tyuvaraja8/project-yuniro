@@ -55,7 +55,7 @@ const RAW_CSP =
 // The app loads nothing but its own script and style, and only data: images. The email preview
 // is a sandboxed srcdoc frame that inherits this policy, so it can never fetch a remote image.
 const APP_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const EXPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -120,6 +120,7 @@ function sendBuffer(
   status: number,
   file: StaticFile,
   extra: Record<string, string> = {},
+  headOnly = false,
 ): void {
   res.writeHead(status, {
     ...SECURITY_HEADERS,
@@ -127,7 +128,7 @@ function sendBuffer(
     "Content-Length": file.body.length,
     ...extra,
   });
-  res.end(file.body);
+  res.end(headOnly ? undefined : file.body);
 }
 
 /** Read the body, refusing early when it is too big (by its declared length or as it arrives). */
@@ -293,17 +294,18 @@ export function createApp(options: AppOptions): App {
     if (url.host !== "local") throw invalid(["url"]); // "//host/path" style targets
     const parts = url.pathname.split("/").filter((p) => p !== "");
 
-    if (method === "GET" && parts.length === 0) {
+    const read = method === "GET" || method === "HEAD";
+    if (read && parts.length === 0) {
       const index = staticFiles?.get("index.html");
       if (index) {
-        sendBuffer(res, 200, index, { "Content-Security-Policy": APP_CSP });
+        sendBuffer(res, 200, index, { "Content-Security-Policy": APP_CSP }, method === "HEAD");
         return "GET /";
       }
       res.writeHead(302, { ...SECURITY_HEADERS, Location: "/raw" });
       res.end();
       return "GET /";
     }
-    if (method === "GET" && parts[0] !== "api" && parts[0] !== "raw" && parts[0] !== "raw.js") {
+    if (read && parts[0] !== "api" && parts[0] !== "raw" && parts[0] !== "raw.js") {
       // exact file names only; the path is never joined onto a folder
       const key = parts.join("/");
       const file = url.pathname === `/${key}` ? staticFiles?.get(key) : undefined;
@@ -313,6 +315,7 @@ export function createApp(options: AppOptions): App {
           200,
           file,
           file.type.startsWith("text/html") ? { "Content-Security-Policy": APP_CSP } : {},
+          method === "HEAD",
         );
         return "GET /static";
       }

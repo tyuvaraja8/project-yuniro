@@ -43,10 +43,7 @@ export function ReviewQueue({
             <button
               type="button"
               disabled={busy || chosen.length === 0}
-              onClick={() => {
-                onApply(chosen);
-                setPicked(new Set());
-              }}
+              onClick={() => onApply(chosen)}
             >
               Apply selection ({chosen.length})
             </button>

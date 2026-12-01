@@ -106,4 +106,19 @@ describe("buildPreview", () => {
   it("copes with a span past the end of the text", () => {
     expect(strip(buildPreview(html, [finding("x", 999, 1000)]))).toBe(html);
   });
+
+  it("keeps the email's doctype first so the preview does not fall into quirks mode", () => {
+    const withDoctype =
+      '<!DOCTYPE html>\n<html><head></head><body><a href="x">go</a></body></html>';
+    const p = buildPreview(withDoctype, [finding("a", 0, 1)]);
+    expect(p.startsWith("<!DOCTYPE html>")).toBe(true);
+    expect(p.indexOf("Content-Security-Policy")).toBeGreaterThan(p.indexOf("<!DOCTYPE html>"));
+    expect(p).toContain("<html><head></head>");
+  });
+
+  it("forbids frames and navigations explicitly, so a refresh or a clicked link goes nowhere", () => {
+    const p = buildPreview(html, []);
+    expect(p).toContain("frame-src 'none'");
+    expect(p).toContain("form-action 'none'");
+  });
 });

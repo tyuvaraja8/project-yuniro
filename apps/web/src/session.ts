@@ -40,22 +40,36 @@ export function useSession(api: Api, initialId?: string) {
   const closeStream = useRef<(() => void) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
+  // Guards against answers that arrive late or out of order:
+  const loadSeq = useRef(0); // only the newest refresh may update the screen
+  const startSeq = useRef(0); // only the newest "Analyze" may take over the screen
+  const completeFor = useRef<string | undefined>(undefined); // the stream said "complete" for this id
+  const inFlight = useRef(false); // one change at a time (a double click must not apply twice)
 
   const load = useCallback(
     async (id: string): Promise<void> => {
+      const seq = ++loadSeq.current;
       try {
         const [analysis, patches] = await Promise.all([api.get(id), api.patches(id)]);
-        if (!mounted.current || current.current !== id) return;
+        if (!mounted.current || current.current !== id || seq !== loadSeq.current) return;
         const stages = Object.values(analysis.stages);
         const ended =
           analysis.stages.verdict.state === "done" || stages.some((s) => s.state === "failed");
         setState((p) => {
           const { error: _drop, ...rest } = p;
           void _drop;
-          return { ...rest, analysis, patches, starting: false, finished: p.finished || ended };
+          return {
+            ...rest,
+            analysis,
+            patches,
+            starting: false,
+            // "finished" only ever comes together with data read AFTER the run ended, so the
+            // banner can never show a final verdict from a snapshot taken mid-run
+            finished: p.finished || ended || completeFor.current === id,
+          };
         });
       } catch (e) {
-        if (!mounted.current || current.current !== id) return;
+        if (!mounted.current || current.current !== id || seq !== loadSeq.current) return;
         setState((p) => ({ ...p, starting: false, error: messageOf(e) }));
       }
     },
@@ -65,6 +79,7 @@ export function useSession(api: Api, initialId?: string) {
   const follow = useCallback(
     (id: string): void => {
       closeStream.current?.();
+      completeFor.current = undefined;
       const soon = (): void => {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void load(id), REFRESH_DELAY_MS);
@@ -73,11 +88,16 @@ export function useSession(api: Api, initialId?: string) {
         api.streamUrl(id),
         (m) => {
           if (current.current !== id) return;
+          setState((p) => (p.streamLost ? { ...p, streamLost: false } : p));
           if (m.type === "complete") {
             // the run is over: close the stream (the browser would otherwise reconnect forever)
+            // and read the final data now; the banner turns final when that data arrives
             closeStream.current?.();
             closeStream.current = null;
-            setState((p) => ({ ...p, finished: true, streamLost: false }));
+            completeFor.current = id;
+            clearTimeout(timer.current);
+            void load(id);
+            return;
           }
           soon();
         },
@@ -101,18 +121,29 @@ export function useSession(api: Api, initialId?: string) {
     };
   }, []);
 
+  const blank = (starting: boolean): SessionState => ({
+    patches: [],
+    starting,
+    finished: false,
+    streamLost: false,
+    busy: false,
+  });
+
   const start = useCallback(
     async (input: CreateInput): Promise<string | undefined> => {
+      const token = ++startSeq.current;
       closeStream.current?.();
       current.current = undefined;
-      setState({ patches: [], starting: true, finished: false, streamLost: false, busy: false });
+      setState(blank(true));
       try {
         const { id } = await api.create(input);
+        if (token !== startSeq.current) return undefined; // a newer Analyze took over
         current.current = id;
         setState((p) => ({ ...p, id }));
         follow(id);
         return id;
       } catch (e) {
+        if (token !== startSeq.current) return undefined;
         setState((p) => ({ ...p, starting: false, error: messageOf(e) }));
         return undefined;
       }
@@ -120,10 +151,22 @@ export function useSession(api: Api, initialId?: string) {
     [api, follow],
   );
 
+  /** Show the analysis the address names (Back button, a pasted link). */
+  const open = useCallback(
+    (id: string): void => {
+      startSeq.current += 1;
+      current.current = id;
+      setState({ ...blank(true), id });
+      follow(id);
+    },
+    [follow],
+  );
+
   const act = useCallback(
     async (work: (id: string) => Promise<string | void>): Promise<void> => {
       const id = current.current;
-      if (!id) return;
+      if (!id || inFlight.current) return;
+      inFlight.current = true;
       setState((p) => {
         const { error: _e, notice: _n, ...rest } = p;
         void _e;
@@ -138,6 +181,7 @@ export function useSession(api: Api, initialId?: string) {
         error = messageOf(e);
       }
       await load(id);
+      inFlight.current = false;
       if (!mounted.current) return;
       setState((p) => ({
         ...p,
@@ -152,6 +196,7 @@ export function useSession(api: Api, initialId?: string) {
   return {
     state,
     start,
+    open,
     markOk: (findingId: string, note: string) =>
       act(async (id) => void (await api.setOverride(id, findingId, note))),
     clearOk: (findingId: string) =>
@@ -165,9 +210,11 @@ export function useSession(api: Api, initialId?: string) {
       }),
     dismiss: (patchId: string) => act(async (id) => void (await api.dismiss(id, patchId))),
     reset: () => {
+      startSeq.current += 1;
       closeStream.current?.();
       current.current = undefined;
-      setState({ patches: [], starting: false, finished: false, streamLost: false, busy: false });
+      completeFor.current = undefined;
+      setState(blank(false));
     },
   };
 }

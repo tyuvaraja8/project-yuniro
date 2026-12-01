@@ -43,7 +43,7 @@ function FindingRow({
       {reason && <p class="reason">Why it is here: {reason}</p>}
 
       {fixes.length > 0 && (
-        <details class="preview-fix">
+        <details class="preview-fix" open={previewing || undefined}>
           <summary>Preview fix</summary>
           {fixes.map((p) => (
             <div key={p.id} class="edit">

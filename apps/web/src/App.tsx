@@ -159,6 +159,11 @@ export function App({ api }: { api: Api }) {
     api.health().then(setHealth, () => undefined);
   }, [api]);
 
+  // the address names the analysis: follow it when it changes (Back button, a pasted link)
+  useEffect(() => {
+    if (route.id && route.id !== state.id) session.open(route.id);
+  }, [route.id]);
+
   const go = (page: Page): void => {
     window.location.hash = hashFor(page, state.id);
   };
@@ -237,7 +242,10 @@ export function App({ api }: { api: Api }) {
               busy={state.starting || state.busy}
               open={!analysis}
               onAnalyze={(i) => void analyze(i)}
-              onClear={session.reset}
+              onClear={() => {
+                session.reset();
+                window.location.hash = hashFor(route.page);
+              }}
             />
             {state.starting && !analysis && <p class="loading">Starting the check…</p>}
             {!state.starting && !analysis && !state.error && (

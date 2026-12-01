@@ -128,3 +128,16 @@ describe("serving the web build", () => {
     expect(r.status).toBe(404);
   });
 });
+
+describe("HEAD requests", () => {
+  it("answers HEAD for the app and its files with the headers and no body", async () => {
+    const base = await serve(await loadStaticFiles(await webDir()));
+    for (const p of ["/", "/app.js"]) {
+      const r = await fetch(base + p, { method: "HEAD" });
+      expect(r.status, p).toBe(200);
+      expect(Number(r.headers.get("content-length"))).toBeGreaterThan(0);
+      expect(await r.text()).toBe("");
+    }
+    expect((await fetch(base + "/nope.js", { method: "HEAD" })).status).toBe(404);
+  });
+});
