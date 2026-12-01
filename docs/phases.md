@@ -14,8 +14,8 @@ Milestone map: S1-S3 = M1 engine core, S4+S6 = M2 rules, S5 = M3 network, S7-S8 
 - [x] **S6 Verdict + overrides**: go/no-go, blast-radius ranking, category breakdown, override with note, live recalculation.
 - [x] **S7 API + streaming**: create/fetch analysis, stage stream (parse, static, links n/m, advisory, verdict), override endpoints, fix-queue endpoints, export endpoint, self-hosted Node server, in-memory and local-file stores.
 - [x] **S8 Raw data page**: plain output of every stage, timings, link results. This is the backend truth check.
-- [ ] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample". _(the UI must close its EventSource when `complete` arrives, and read `stages.verdict` before showing a verdict; see decisions.md, M4)_
-- [ ] **S10 Review queue + applied changes + HTML export** (no undo).
+- [x] **S9 Analyze page (polished)**: paste box, banner, ranked blockers, highlights, preview, progress bar, Mark as OK, "load broken sample". _(the UI must close its EventSource when `complete` arrives, and read `stages.verdict` before showing a verdict; see decisions.md, M4)_
+- [x] **S10 Review queue + applied changes + HTML export** (no undo).
 - [ ] **S11 Advisory seam (offline)**: provider config guard and stub (done early, in the offline pass), plain-English summary template, egress test over the full flow, no online provider, no LLM calls. _(candidate: deterministic advisory heuristics; needs owner approval)_
 - [ ] **S12 Broken sample + demo script + offline bundle**: finish `fixtures/emails/broken-sample.html`, run `/run-broken-sample`, tune for zero false positives on negative controls, build the offline bundle and run the broken sample on it with the network disconnected (AC-10), rehearse the demo.
 

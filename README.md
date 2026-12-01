@@ -30,8 +30,9 @@ npm install
 | `npm run lint`      | ESLint plus a Prettier check                                    |
 | `npm run check`     | Typecheck + lint + test. This is the gate; run it before commit |
 | `npm run format`    | Rewrite files with Prettier                                     |
-| `npm run build:server` | Bundle the server into `dist/server.mjs` (one file)           |
-| `npm start`         | Build the server bundle and start it (config in `config/app.json`) |
+| `npm run build`     | Bundle the server (`dist/server.mjs`) and the web app (`dist/web`) |
+| `npm start`         | Build, then start the server (settings in `config/app.json`)    |
+| `npm run demo`      | Build, then start with the broken sample's recorded link results |
 
 To run one package's tests: `npx vitest run packages/engine`.
 
@@ -58,10 +59,25 @@ provider and any provider that is not on this machine or a private network.
 npm start
 ```
 
-This bundles the server and starts one Node.js process on `http://127.0.0.1:3100` (change
-`server.port` in `config/app.json` if it is taken). It makes no network request. Open
-`http://127.0.0.1:3100/raw` for the raw data page: paste an email, press Analyze, and watch every
-stage, finding, link result and fix arrive. The polished screens arrive in M5.
+This bundles the server and the web app and starts one Node.js process on
+`http://127.0.0.1:3100` (change `server.port` in `config/app.json` if it is taken). It makes no
+network request. Open `http://127.0.0.1:3100/`:
+
+- **Analyze:** paste an email (or press "Load broken sample"), press Analyze, and watch the progress
+  bar fill while the GO/NO-GO banner, the ranked blockers and the category counts arrive. Each
+  blocker has **Fix** (one click, with a preview) and **Mark as OK** (a note is required).
+- **Review queue:** every proposed fix with its exact before and after; apply one, apply a
+  selection, or dismiss.
+- **Applied changes:** what was changed, in order, with the current HTML. Applied fixes are final
+  (there is no undo).
+- **Export report:** a self-contained HTML file with the verdict, findings, notes and changes.
+
+`npm run demo` starts the same server with the broken sample's recorded link results
+(`config/demo.app.json`), so the sample shows a redirect, a soft 404 and a link that could not be
+verified. Link checking stays off in the shipped `config/app.json`.
+
+`http://127.0.0.1:3100/raw` is the raw data page: the same JSON the screens read, unstyled, for
+telling a screen bug from a backend bug.
 
 The API (SPEC section 6): `POST /api/analyses`, `GET /api/analyses/:id`,
 `GET /api/analyses/:id/events` (Server-Sent Events; reconnect with `Last-Event-ID` to replay what you
@@ -102,11 +118,18 @@ packages/engine/src/
   analyze.ts the engine front door: analyze(input, { overrides, state })
   network/   link-checker port (off, recorded, live) and the only socket code
   llm/       provider guard and stub
+apps/web/src/
+  App.tsx    the three pages and the router (hash based)
+  session.ts the one analysis the screens show, refreshed from the API as events arrive
+  api.ts     the only code that talks to the server (relative paths only)
+  preview.ts highlights and the sandboxed preview document (display aids only)
+  components/ banner, progress, findings, fixes, html and preview
 apps/server/src/
   storage/   storage interface, in-memory store, local file store
   service.ts the analysis pipeline, events, overrides, fixes, export
   http.ts    node:http routes, body limits, error contract, local-server safety
   report.ts  the self-contained HTML export;  raw.ts the raw data page
+  static.ts  the built web app held in memory (exact file names only)
   main.ts    reads config/, builds everything and starts;  bin.ts the entry point
 config/      models.json (stub provider), brands/example-brand.json
 fixtures/    synthetic SFMC templates (fixtures/sfmc, byte-exact) and the broken sample plus clean

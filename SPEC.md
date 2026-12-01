@@ -167,7 +167,7 @@ interface Finding {
   severity: Severity;
   source: Source;
   confidence?: "high" | "medium" | "low";   // required when source = llm
-  span: { start: number; end: number };     // offsets into the ORIGINAL html
+  span: { start: number; end: number };     // offsets into currentHtml (the text the checks ran on)
   message: string;
   evidence?: Record<string, unknown>;
   patchIds: string[];
@@ -195,7 +195,7 @@ interface LinkResult {
 
 **Design rules.**
 
-- Offsets always refer to the original HTML. When patches are applied, the engine maintains an offset map so each finding and pending patch can be re-anchored.
+- Patch offsets always refer to the original HTML; finding spans refer to `currentHtml`, the text the checks ran on (identical to the original until a fix is applied). When patches are applied, the engine maintains an offset map so each pending patch and each finding id can be re-anchored to the original.
 - Finding IDs are deterministic, so a re-run after a fix keeps overrides attached to the same finding.
 - `confidence` is required on LLM findings and absent on rule findings.
 - LLM findings may not exceed `warning` severity unless a human promotes them (see section 10).
