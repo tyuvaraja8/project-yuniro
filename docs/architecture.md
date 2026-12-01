@@ -1,6 +1,6 @@
 # Architecture (condensed from the design doc, Nov 30 2026)
 
-Original: `docs/source/Email_Pre-Flight_QA_Design.pdf`. If this file and the PDF disagree, the PDF wins; fix this file.
+Original: `docs/source/Email_Pre-Flight_QA_Design.pdf`. If this file and the PDF disagree, the PDF wins; fix this file. **One exception: SPEC.md ADR-006 (2026-12-01) overrides the PDF wherever it describes online services.** The product runs completely offline: no online LLM, no Redis or cloud store, no Vercel; live link checking is an opt-in mode that is off by default.
 Tags: **[decided]** from the owner, **[default]** stated default, **[my call]** author assumption awaiting confirmation.
 
 ## 1. What it is
@@ -15,7 +15,7 @@ Goals: paste, get verdict with ranked top blockers; must-have checks (links, UTM
 
 Non-goals: pre-development checks; sending or blocking sends; real inbox/deliverability testing; accounts, multi-user, persistence (demo only, leave room); real subscriber data.
 
-Anti-goals (failure even if it works): false-positive noise; slow results; a verdict that depends on an LLM or isn't repeatable; content sent somewhere unintended; fixes that silently change meaning or corrupt AMPscript.
+Anti-goals (failure even if it works): false-positive noise; slow results; a verdict that depends on an LLM or isn't repeatable; email content leaving the machine in any way; fixes that silently change meaning or corrupt AMPscript.
 
 ## 3. Approach (chosen: A)
 One Node/TypeScript service. Check engine is a standalone library. Static rules run instantly, link checks run in parallel, progress streams to the browser, one JSON API feeds every viewer. Seams allow storage and queues later (toward the full-pipeline option C).
@@ -25,14 +25,14 @@ One Node/TypeScript service. Check engine is a standalone library. Static rules 
 Pasted HTML
  1. Parse: tolerant, position-preserving, SFMC-aware
  2. Deterministic checks -> findings (instant); network checks stream in
- 3. LLM review (optional) -> advisory findings + suggested patches
+ 3. Advisory stage (deferred: there is no LLM in Phase 1, see ADR-006) -> always skipped
  4. Verdict: deterministic findings + human overrides only
 ```
 Stack: TypeScript end to end, shared schema-validated findings format. [my call]
 State: in memory per session. [my call]
 
 Proposed API (builder may refine):
-- create analysis (HTML, optional subject, optional preheader, profile, llm on/off)
+- create analysis (HTML, optional subject, optional preheader, profile; an llm flag is reserved)
 - fetch full analysis JSON
 - streaming channel: stage progress + findings as they arrive
 - record/clear a human override on a finding
@@ -75,8 +75,8 @@ Compliance: unsubscribe link, physical address. Leftover text: lorem ipsum, `[In
 ### Network checks
 Lightweight request first, fall back to full request when sites reject it. Capture redirect chain, final URL, domain change, https downgrade. Parallel with concurrency limit and per-host politeness; cache. Link states: OK, OK with redirect warning, broken, unverified (bot protection, timeout, tokenized). Landing-page capture: final status, title, main heading, short text excerpt (feeds LLM landing-page match). Mechanical soft-404 signs flagged deterministically. Unreachable links are "unverified", never false blockers.
 
-## 7. LLM layer
-Provider [decided]: OpenRouter, 1,000 requests/day tier available. Noise, not budget, is the constraint.
+## 7. LLM layer (deferred; offline only, ADR-006)
+Provider [superseded by ADR-006]: none. No online provider or router may be called, because prompt retention by any third party is against the owner's terms. Only a stub exists; a model on this machine or the owner's private network could be added later with the owner's approval. The rest of this section is the design for that possible later layer.
 Role [my call]: advisory only. Tagged LLM-sourced, with confidence, capped at Warning unless a human promotes. LLM fixes go to the review queue marked "AI-suggested" with preview; never auto-applied.
 
 Phase 1 (first demo) [decided]: blank-token read test (render each token blank, LLM flags broken sentences like "Hi , your order..."); landing-page match vs CTA promise; alt text quality + suggested replacements (use the image if a vision model is available, else filename + surrounding copy); cross-element consistency (discounts, dates, codes, deadlines across subject/body/CTA/footer; past dates; wrong weekdays); plain-English verdict summary; fix suggestions with one-line reason and risk level.
@@ -92,7 +92,7 @@ Guardrails:
 5. Output is schema-validated JSON. On failure/timeout the stage shows "skipped"; deterministic report still completes.
 6. On/off toggle; cache by content hash; configurable model with fallback chain; back off on 429.
 7. Until provider prompt-retention policy is confirmed, treat as sample-content-only. UNVERIFIED; owner must confirm.
-8. Raw page shows remaining daily LLM call count.
+8. Raw page shows the link-check mode and the storage mode.
 
 ## 8. Verdict
 No-go if any open, non-overridden blocker exists; otherwise go.
@@ -106,10 +106,10 @@ Applied changes page [decided]: each applied change appears in order with exact 
 Additions [my call]: (undo was dropped, see docs/decisions.md); re-run deterministic checks after each apply so the verdict visibly updates; deterministic fixes one click, LLM fixes preview first; the `www` fix is proposed only after confirming the www host resolves.
 
 ## 10. Pages
-1. Analyze (polished): paste box, optional subject/preheader, profile choice, LLM toggle, "load broken sample". After run: big GO/NO-GO banner, ranked blockers each with Fix and Mark as OK, category breakdown, HTML with inline highlights, rendered preview with offenders outlined, plain-English summary.
-2. Raw data: plain unstyled output of every stage (findings JSON, timings, link results, LLM inputs/outputs, LLM call counter). Purpose: confirm the backend is right when the polished UI looks wrong.
+1. Analyze (polished): paste box, optional subject/preheader, profile choice, "load broken sample". After run: big GO/NO-GO banner, ranked blockers each with Fix and Mark as OK, category breakdown, HTML with inline highlights, rendered preview with offenders outlined, plain-English summary.
+2. Raw data: plain unstyled output of every stage (findings JSON, timings, link results, link-check mode). Purpose: confirm the backend is right when the polished UI looks wrong.
 3. Review queue. 4. Applied changes. 5. HTML export [decided]: self-contained report with verdict, summary, findings, overrides, applied changes.
-Progress [decided]: bar driven by streamed stages: parse, static checks, link checks (n of m), LLM review, verdict. Static results first; verdict updates as results arrive. Target under ~5s with 50+ links.
+Progress [decided]: bar driven by streamed stages: parse, static checks, link checks (n of m, skipped when link checking is off), advisory (skipped), verdict. Static results first; verdict updates as results arrive. Target under ~5s with 50+ links.
 
 ## 11. Configuration
 SFMC profile (token syntax, system strings, link rules); other platforms = new profiles. Per-brand rulesets (UTM convention, subject limits, compliance requirements) in a config file by default; natural-language rule authoring arrives in Phase 2.

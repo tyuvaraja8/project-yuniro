@@ -5,6 +5,8 @@ ranked list of blockers, and fixes applied as exact, reviewable text edits. The 
 is [SPEC.md](SPEC.md); project rules are in [CLAUDE.md](CLAUDE.md); decisions are in
 [docs/decisions.md](docs/decisions.md); progress is in [docs/phases.md](docs/phases.md).
 
+**The product runs completely offline.** No email content, URL, telemetry or model prompt leaves the machine: no online LLM, no cloud store, no cloud host (ADR-006 in SPEC.md). Live link checking is an opt-in mode and is off in the shipped `config/app.json`.
+
 **Status:** milestones M1 (engine core) and M2 (deterministic rules, verdict, ranking, overrides)
 are built. The engine runs all 33 rules over an email and returns a verdict, ranked blockers and
 proposed fixes. Link results are still stubbed (M3 adds live link checks). There is no server or
@@ -31,17 +33,26 @@ npm install
 
 To run one package's tests: `npx vitest run packages/engine`.
 
-## Environment variables
+## Environment variables and configuration
 
-None are needed yet. From M6 only, server-side: `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`
-(whichever provider is active in `config/models.json`), plus the Upstash Redis variables from the
-Vercel Marketplace integration. Never commit keys; `.env` is git-ignored. Until M6 the LLM layer
-uses the `stub` provider and nothing depends on reaching a provider.
+None are needed. There are no API keys, tokens or accounts anywhere in the product. Settings live in
+`config/app.json`:
 
-## Local run with the in-memory store
+| Setting | Values | Shipped default |
+| --- | --- | --- |
+| `linkCheck.mode` | `off` (no requests; links shown as "not verified"), `recorded` (results read from a file), `live` (real requests; also needs `linkCheck.acknowledgeEgress: true`) | `off` |
+| `storage.mode` | `memory` (nothing written to disk) or `file` (needs `storage.dataDir`) | `memory` |
+| `storage.ttlSeconds` | 1 to 86400 | `3600` |
 
-The in-memory storage implementation arrives with the API (M4). Until then everything runs as
-library code under tests.
+`config/models.json` allows only the `stub` provider; the configuration schema rejects every online
+provider and any provider that is not on this machine or a private network.
+
+## Local run
+
+The self-hosted server arrives with the API (M4): one Node.js process serving the API, the event
+stream and the UI, with the in-memory store. Until then everything runs as library code under tests.
+The test suite includes an egress test that blocks every network primitive while the whole engine
+flow runs.
 
 ## Layout
 
@@ -63,4 +74,6 @@ docs/        architecture, decisions, phases, broken-sample spec
 
 ## Deploy
 
-One Vercel project plus an Upstash Redis database (SPEC section 20). Deployment is milestone M6.
+The product ships as an offline bundle (milestone M6): one Node.js process, installed from a local
+folder with the network disconnected. There is no Vercel, Upstash or other cloud service. See SPEC
+section 20 and ADR-006.

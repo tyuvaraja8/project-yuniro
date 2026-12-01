@@ -6,6 +6,8 @@ A pre-send gate for finished SFMC (Salesforce Marketing Cloud) marketing email H
 
 SFMC is the first platform, delivered through a profile system so other platforms can be added later. This is a demo-first build that must be integrable later.
 
+**The product runs completely offline (ADR-006).** No email content, URL, telemetry or model prompt leaves the machine: no online LLM or router, no cloud store, no cloud host. Live link checking is the only feature that could touch the network, and it is an opt-in mode that is off in the shipped configuration.
+
 **The full specification is `SPEC.md`. It is the source of truth.** Start with section 21 (build guide), then read the sections it points to. Reference data is in Appendices A to E.
 
 ## Where things live
@@ -40,13 +42,13 @@ SFMC is the first platform, delivered through a profile system so other platform
   - `src/parser/` tolerant, position-preserving, SFMC-aware
   - `src/patch/` apply, conflict detection, revalidate (no undo)
   - `src/checks/` deterministic checks (one file per check family)
-  - `src/network/` link fetching, redirect chains, landing-page capture, cache
+  - `src/network/` link-checker port (modes off, recorded, live), fetcher, redirect chains, landing-page capture, cache. **The only place a socket may be opened.**
   - `src/profiles/` platform profiles (`sfmc` first)
-  - `src/llm/` advisory LLM layer
+  - `src/llm/` advisory seam: provider config guard and stub provider. No online provider exists or may be added.
   - `src/verdict/` verdict and ranking
-- `apps/server/`: thin API layer (Vercel functions): HTTP API, streaming progress, HTML export. The only code that knows the platform.
+- `apps/server/`: thin self-hosted Node API layer: HTTP API, streaming progress, HTML export, serves the static UI. The only code that knows the server.
 - `apps/web/`: polished UI plus the plain raw-data page. Both read the same JSON API.
-- `config/models.json`: LLM provider config.
+- `config/app.json`: the offline switches (link-check mode, storage mode). `config/models.json`: provider guard (stub only).
 - `fixtures/`: synthetic sample emails and expected-findings files used by tests.
 
 ## Commands
@@ -80,12 +82,18 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 ### Architecture and state
 11. One JSON API feeds every viewer. The UI holds no check or verdict logic.
 12. The engine has no web-framework or Vercel imports. Only the thin API layer knows the platform.
-13. No module-level state across requests (Vercel functions share no memory). All state goes through the storage interface: Upstash Redis in production, in-memory locally.
+13. No module-level state across requests. All state goes through the storage interface: in-memory by default, optional local file store. No Redis or other external store.
 14. Speed: static results first, then stream. Target a verdict in about 5 seconds with 50+ links.
 
 ### Data and privacy
-15. Email content goes nowhere unintended. The LLM layer is sample-content-only until the provider's retention policy is confirmed. Never log full HTML to third parties.
+15. Email content never leaves the host. Never log full email HTML, even locally. Fixtures are synthetic.
 16. Fixtures use only synthetic data: `example.com`-style domains and made-up names. Never commit real subscriber data or keys.
+
+### Offline (ADR-006)
+17. Only `src/network/` may import a network or process module (`http`, `https`, `net`, `dns`, `tls`, `child_process`, `undici`, `axios`, `ws`, ...) or call `fetch`. An architecture test and an ESLint rule enforce it. `analyze()`, `checks/`, `verdict/`, `parser/`, `patch/`, `schema/` and `profiles/` stay pure.
+18. Link checking is off by default. `live` mode needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`; never enable it in a shipped config or a test that is not against a local server. An egress test blocks every network primitive over the full flow and must stay green.
+19. No online LLM, router or hosted model, ever. `config/models.json` allows only `stub` (and later a `local` provider on loopback or a private address). Do not add OpenRouter, Anthropic API, OpenAI, Hugging Face or any other hosted client, SDK or key.
+20. No remote assets in the UI or the export: no CDN, web fonts, analytics or remote images. The preview frame blocks all remote loads.
 
 ## Vocabulary (use exactly these)
 
@@ -94,15 +102,16 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 - verdict: `go` | `no-go` (no numeric score; pass/warn/fail counts per category)
 - link state: `ok` | `ok-redirect` | `broken` | `unverified`
 - optional input missing: `not-provided`
+- link-check mode: `off` (default) | `recorded` | `live` (opt-in). A link with no result is "not checked", never a blocker.
 
 ## LLM provider
 
-`config/models.json` starts with `"activeProvider": "stub"`. Build and test everything against the stub provider with recorded responses first, so no milestone needs network access to an LLM provider. The real provider (OpenRouter free models, or the Anthropic API) is chosen by the owner and only needed from M6. The key goes in a server-side environment variable only, never in the repo or the browser.
+There is no LLM in Phase 1 (ADR-006). `config/models.json` is `"activeProvider": "stub"` with `allowedProviders: ["stub"]`, and the schema rejects every online provider and any non-private address. Everything is built and tested with the stub and recorded link results, so no milestone needs network access. Whether a locally hosted model is ever added is the owner's later decision (SPEC section 10). There are no API keys anywhere in this project.
 
 ## Environment
 
-- Deploy target: one Vercel project plus an Upstash Redis database (SPEC section 20).
-- Server-side variables: `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` (whichever provider is active), plus the Redis connection variables from the Marketplace integration.
+- Deploy target: a self-hosted offline bundle, one Node.js process on the owner's machine or inside the owner's network (SPEC section 20). No Vercel, Upstash or other cloud service.
+- No environment variables are required and no secrets exist. Settings live in `config/app.json`.
 - Never edit `.env`, lockfiles by hand, or `docs/source/`.
 
 ## Working agreement
@@ -124,7 +133,7 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 ## Done means
 
 - Every P1 requirement in SPEC section 2 is implemented and traceable to a test.
-- Acceptance criteria AC-1 to AC-9 (SPEC section 15) pass on a deployed preview.
+- Acceptance criteria AC-1 to AC-10 (SPEC section 15) pass on the offline bundle.
 - Every rule ID in SPEC section 8 has a passing and a failing unit test.
 - `npm run check` is green, new behavior has a fixture and test, and no hard rule above is violated.
 - `docs/phases.md` is updated, and `README.md` and `DECISIONS.md` are complete.

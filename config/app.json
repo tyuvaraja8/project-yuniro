@@ -1,0 +1,4 @@
+{
+  "linkCheck": { "mode": "off", "acknowledgeEgress": false },
+  "storage": { "mode": "memory", "ttlSeconds": 3600 }
+}

@@ -8,8 +8,8 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Link format rule: `https://www.` form required; only no-subdomain (apex) links fail; any other subdomain passes.
 - Suspicious-link flags: raw IP, shorteners, lookalike/punycode, anchor-vs-href domain mismatch, `user@host`.
 - Live link checks: status, redirect chains, landing-page checks.
-- LLM provider: OpenRouter (1,000 req/day tier available).
-- First-demo LLM scope: blank-token read test, landing-page match, alt text quality, cross-element consistency, plain-English summary, fix suggestions.
+- ~~LLM provider: OpenRouter (1,000 req/day tier available).~~ **Superseded 2026-12-01 (ADR-006):** no LLM in Phase 1 and no online provider or router, ever.
+- ~~First-demo LLM scope: blank-token read test, landing-page match, alt text quality, cross-element consistency, plain-English summary, fix suggestions.~~ **Deferred 2026-12-01 (ADR-006):** it needs a model, so it waits for an offline option (SPEC section 10).
 - Review queue page, applied-changes page (exact before/after diffs), HTML export, progress bar, raw data page + polished UI over one data source.
 - No from-name field; subject and preheader optional.
 
@@ -20,6 +20,12 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - An apex link that times out or is bot-blocked is "unverified" plus a Review warning; only a confirmed 4xx/5xx/DNS failure is a LINK-001/LINK-009 blocker (NFR-06 beats the "unreachable critical link" line in SPEC section 11).
 - Sample emails: use the union of SPEC Appendix A and `docs/broken-sample-spec.md`; Appendix A wins on conflicts.
 - Small rulings: primary CTA = first button-like link, else the largest text link, in document order; apex detection uses a small built-in two-level suffix list (co.uk etc.); only the higher subject rule fires above 70 characters; missing preheader = not-provided; the 429 error applies only to LLM-budget exhaustion and create still succeeds; anything unclassifiable is "cannot determine" at info level.
+
+## Decided 2026-12-01: the product runs completely offline (owner, ADR-006)
+- No email content, URL, telemetry or model prompt leaves the machine. Hosted models retain prompts, which is against the owner's terms, so there is no online LLM, router or hosted model, ever, and Phase 1 has no LLM stage.
+- Self-hosted: one Node.js process (API, event stream, static UI), in-memory state by default with an optional local file store. No Vercel, Upstash or Redis. Supersedes the Redis and Vercel choices (SPEC ADR-005).
+- The finished solution must install and run with the network disconnected (an offline bundle is a Phase 1 deliverable; AC-10).
+- Offline LLM inference without any local model is not possible; the options and where each task stands are in SPEC section 10. For now: no LLM.
 
 ## My call (assumed by the design author; confirm before relying on them)
 - Undo for applied changes. **Superseded: no undo (see above).**
@@ -68,24 +74,33 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - **Known limits (accepted for now):** links inside AMPscript string literals are not read; links inside `[if mso]` blocks are not checked (M1 risk b); third-party apex links (not shorteners or lookalikes) get a Review warning because the www rule applies to any apex host.
 - **Fixture author's questions, as ruled:** tokens in hrefs do not get TOK-001; `%%Member_*%%` are system strings; the private IP gets LINK-005 too; `example.com` is a placeholder only when bare; shorteners, punycode and lookalikes get LINK-007 instead of an apex warning; an apex broken link is only LINK-001; the oracle's `spanText` is matched by overlap (field and "missing" findings match by rule and evidence).
 
+## My call, made for the offline decision (builder's choices; confirm or overrule)
+- **Live link checking stays available but is opt-in and off.** `config/app.json` has `linkCheck.mode` `off` (default), `recorded` (results from a file, for demos and tests) and `live` (needs `acknowledgeEgress: true`). Live mode sends URLs (never email content) to the hosts named in the email, which is network egress; whether the owner ever allows it is an open question in SPEC section 19. With link checking off, an apex link is only a Review warning and a link is "not verified", never a blocker.
+- **Enforcement is by construction and by test:** an architecture test and an ESLint rule forbid network and process imports outside `src/network/`; an egress test blocks fetch, sockets, DNS and http while the whole engine flow runs; `ModelsConfigSchema` rejects every online provider and any non-private provider address; `AppConfigSchema` refuses `live` without the acknowledgement.
+- **Phase 1 keeps the LLM seam, not the LLM.** The `llm` stage still exists and reads "skipped"; the `llm` request flag is reserved; the `source: llm` vocabulary stays in the schema. The `llm_budget` error was removed (no rate-limited service).
+- **Candidate, not committed:** deterministic advisory heuristics for part of the old LLM list (blank-token artifacts, consistency of discounts and dates, template summary), capped at Warning. It needs the owner's approval to enter scope (SPEC section 10, option B).
+- **Storage:** memory by default (nothing on disk); the file store is optional, TTL-bound and purged on start.
+- **UI:** no remote assets of any kind (no CDN, web fonts, analytics or remote images); the preview frame blocks every remote load.
+- **Dev tooling is separate from the product:** the Claude Code MCP servers in `.mcp.json` (context7, playwright) and `npm install` use the network on the developer's machine. They are not part of the shipped bundle.
+
 ## Left to the builder (open; decide in the sessions noted, record the answer here)
 | Question | Decide in | Answer |
 |---|---|---|
 | HTML parser that gives exact offsets and tolerates SFMC syntax (e.g. htmlparser2 vs parse5 vs custom tokenizer for protected regions) | Session 2 | **Answered (M1):** htmlparser2 12 on a masked copy plus an own protected-region pass and attribute scanner. |
-| Server framework + streaming transport (SSE vs WebSocket) | Session 1 | Streaming = SSE (SPEC ADR-004). Server framework: decide at M4 (Vercel functions). |
+| Server framework + streaming transport (SSE vs WebSocket) | Session 1 | Streaming = SSE (SPEC ADR-004). Server framework: decide at M4; it is a self-hosted Node process (no Vercel). |
 | UI framework | Session 1 | Open until M5. |
 | Test runner / lint / format | Session 1 | **Answered (M1):** Vitest + fast-check, ESLint (flat config) + Prettier, `npm run check`. |
 | Exact SFMC "has a fallback" patterns per AMPscript form | Session 3 (validate against real templates in `fixtures/sfmc/`) | |
 | Full SFMC system-string list | Session 3 | |
-| OpenRouter model + fallback order; vision-capable model for alt text | Session 11 | |
+| ~~OpenRouter model + fallback order; vision-capable model for alt text~~ | Session 11 | n/a: no online provider (ADR-006). A local model runtime is a later owner decision. |
 | Color-contrast method and dark-mode handling | Phase 2 | |
 | Heuristic: content images vs tracking pixels vs spacers | Session 3 | |
 | Link-check concurrency and timeout values | Session 5 | |
 
 ## Open questions for the owner (unverified; do not assume)
-- OpenRouter prompt-retention policy. Until confirmed, LLM layer is sample-content-only. **Still open.** Owner wants to use the Nemotron 3 Ultra free model via OpenRouter; the model's id and its providers' data policies must be checked and recorded in `config/models.json` before any real email content is sent (needed from M6). Owner asked how to verify; see the chat answer on 2026-12-01.
+- ~~OpenRouter prompt-retention policy.~~ **Closed by ADR-006:** the product is offline, so no provider and no retention policy apply. The research on the free Nemotron and Gemma endpoints is kept in the vault (`gotchas/openrouter-free-models-vs-data-policy.md`) for history.
 
-- **Open, to test in M6:** the spec sets `data_collection: deny` on every request, but the free Nemotron 3 Ultra and Gemma 4 26B/31B endpoints reportedly each run on one provider that retains prompts (NVIDIA: logs, may train; Google: about 55 days, no training; all third-party, unverified, openrouter.ai was unreachable from the build machine). With `deny`, OpenRouter may route to no free endpoint, so the LLM stage would show "skipped". Until the owner verifies a model, the LLM layer is synthetic-content-only (the builder's recommendation; owner has not ruled on real content).
+- ~~**Open, to test in M6:** `data_collection: deny` vs free endpoints.~~ **Closed by ADR-006** (no hosted model is ever called).
 
 ### Answered by the owner (2026-12-01)
 - Tokenized sample values per brand: none exist yet. The builder invents synthetic ones (fake data only) in the example brand's `tokenSampleValues`. _(My call, from owner permission.)_

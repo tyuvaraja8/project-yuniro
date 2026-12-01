@@ -14,6 +14,8 @@ Email Pre-Flight QA is a pre-send gate: someone pastes finished HTML and gets a 
 
 **Delivery shape.** A demo first, built so storage, queues and an API consumer can be added later without changing the check engine.
 
+**Offline by design (owner decision, 2026-12-01, ADR-006).** The finished product runs completely offline: no email content, no URL, no telemetry and no model prompt leaves the machine it runs on. There is no online LLM, no cloud store and no cloud host. The one feature that could cause network traffic, live link checking, is an opt-in mode that is off in the shipped configuration.
+
 |  | In scope | Out of scope |
 | --- | --- | --- |
 | Input | Finished HTML, optional subject and preheader | Pre-development asset review of any kind |
@@ -27,20 +29,20 @@ Email Pre-Flight QA is a pre-send gate: someone pastes finished HTML and gets a 
 - False-positive noise that trains people to ignore the tool. The system favors fewer, higher-confidence blockers.
 - Slow results.
 - A verdict that depends on an LLM and is not repeatable.
-- Email content sent somewhere the owner did not intend.
+- Email content leaving the machine in any way: an online model or router, a cloud store or host, a telemetry or analytics beacon, a remote font, script or image.
 - Fixes that silently change meaning or corrupt AMPscript.
 
 **Provenance labels.** Items in this spec carry a tag where the source was explicit: *Decided* (confirmed by the owner), *Default* (assumed without discussion), *Proposed* (the design author's call, open to change). Untagged items are specification detail derived from those choices.
 
 ## 2. Requirements
 
-The system has 24 functional requirements in three priority tiers and 8 measurable non-functional targets. Priority: **P1** = Phase 1 demo, **P2** = Phase 2, **P3** = Phase 3.
+The system has 24 functional requirements in three priority tiers and 9 measurable non-functional targets. Priority: **P1** = Phase 1 demo, **P2** = Phase 2, **P3** = Phase 3.
 
 ### Functional requirements
 
 | ID | Requirement | Priority | Source |
 | --- | --- | --- | --- |
-| FR-01 | Accept pasted HTML up to 2 MB plus optional subject, preheader, profile and LLM on/off | P1 | Decided |
+| FR-01 | Accept pasted HTML up to 2 MB plus optional subject, preheader and profile (an `llm` flag is reserved and ignored while no model is configured) | P1 | Decided |
 | FR-02 | Accept both rendered HTML and templates with unrendered tokens | P1 | Default |
 | FR-03 | Return GO or NO-GO with ranked top blockers | P1 | Decided |
 | FR-04 | Check links: format rule, malformed, placeholder, http, localhost or staging, whitespace | P1 | Decided |
@@ -58,11 +60,11 @@ The system has 24 functional requirements in three priority tiers and 8 measurab
 | FR-16 | Applied-changes page with exact ordered before/after diffs and current HTML | P1 | Decided |
 | FR-17 | Re-run deterministic checks after each apply so the verdict updates | P1 | Decided |
 | FR-18 | "Mark as OK" human override with a note; verdict recalculates live | P1 | Decided |
-| FR-19 | Streaming progress bar across parse, static, links, LLM and verdict stages | P1 | Decided |
+| FR-19 | Streaming progress bar across parse, static, links and verdict stages; the `llm` stage reads "skipped" while no model is configured, and the links stage reads "skipped" while link checking is off | P1 | Decided |
 | FR-20 | Raw data page and polished UI over one JSON data source | P1 | Decided |
 | FR-21 | Self-contained HTML export of the report | P1 | Decided |
-| FR-22 | LLM review via OpenRouter: sample token values for tokenized URLs, blank-token test, landing-page match, alt quality, cross-element consistency, summary, fix suggestions | P1 | Decided |
-| FR-23 | LLM fast-follow features: screen-reader transcript, AMPscript explainer, subject variants, natural-language brand rules | P2 | Decided |
+| FR-22 | LLM review (blank-token test, landing-page match, alt quality, cross-element consistency, summary, fix suggestions) | P1, **deferred** | Owner decision 2026-12-01: no online model; see section 10 |
+| FR-23 | LLM fast-follow features: screen-reader transcript, AMPscript explainer, subject variants, natural-language brand rules (only with an approved locally hosted model) | P2 | Decided |
 | FR-24 | Per-brand rulesets in config; later: ask-the-report chat, override learning, reviewer note, persistence | P2–P3 | Default |
 
 ### Non-functional requirements
@@ -75,8 +77,9 @@ The system has 24 functional requirements in three priority tiers and 8 measurab
 | NFR-04 | LLM failure never blocks the report | Stage shows "skipped"; deterministic report completes |
 | NFR-05 | Fixes never corrupt protected regions | Zero edits inside AMPscript, system strings or conditional comments |
 | NFR-06 | Unreachable links never create false blockers | Unreachable maps to "unverified" only |
-| NFR-07 | No email content leaves the system unintentionally | Only OpenRouter calls, live link fetches and Redis state storage leave the app; the first two are inspectable |
+| NFR-07 | Nothing leaves the host | By default the product makes no outbound network connection. An egress test fails on any outbound socket, DNS lookup or fetch. If the operator enables live link checks, the only egress is HEAD and GET requests to the hosts named in the email (URLs only) |
 | NFR-08 | Output validated against a shared schema | 100% of API payloads pass runtime validation |
+| NFR-09 | Runs air-gapped | The offline bundle installs and starts, and the broken-sample flow completes, with the network disconnected |
 
 ## 3. Constraints and assumptions
 
@@ -86,30 +89,30 @@ Three choices are fixed; everything else is a default or a proposal the owner ca
 | --- | --- | --- |
 | Platform | SFMC first, through a profile system | Decided |
 | Starting point | Finished HTML only | Decided |
-| LLM provider | Chosen by config: OpenRouter free (:free) models, or the Anthropic API (section 19). OpenRouter free models share 20 requests per minute and 50 per day, or 1,000 per day on an account with purchased credits | Decided |
+| LLM provider | **None in Phase 1** (owner decision 2026-12-01, supersedes the OpenRouter and Anthropic choices). No online provider or router may be called, because prompt retention by any third party is against the owner's terms. Only a `stub` provider exists; a model hosted on this machine or inside the owner's network could be added later with the owner's approval (section 10) | Decided |
 | Stack | TypeScript and Node end to end, with a shared schema-validated findings format | Proposed |
-| State | Redis (Upstash, from the Vercel Marketplace) behind the storage interface, with a short time-to-live; no accounts and no relational database | Decided |
+| State | In-process memory by default (nothing written to disk), with an optional local file store with a short time-to-live, both behind the storage interface; no accounts, no database server, no Redis (supersedes ADR-005) | Decided |
 | Inputs | Subject and preheader optional; no from-name field; missing optional fields show "not provided" and never block | Decided / Proposed |
-| Data | Requests set data\_collection to deny, which excludes free endpoints that may train on prompts; zdr is also set where the model has such an endpoint. Sample content only until the owner records each chosen model's retention policy (section 19) | Open (see section 19) |
-| Links | Live fetches go to whatever hosts the email contains, so the fetcher must be treated as an egress risk | Derived |
-| Hosting | Vercel functions for the app, with Upstash Redis for session state. Vercel allows a 4.5 MB request body, so the 2 MB input fits; Upstash free tier allows 500K commands per month and 10 MB per request | Decided |
+| Data | Email content never leaves the host. No telemetry or analytics, no remote fonts or scripts in the UI, no remote images in previews or exports | Decided |
+| Links | Live link fetching is network egress, so it is OFF by default. Modes: off, recorded (results read from a file, for demos and tests), live (explicit operator opt-in, SSRF-guarded); see section 9 | Decided |
+| Hosting | Self-hosted Node.js process on the owner's machine or inside the owner's network: one process serves the JSON API, the event stream and the static UI. No Vercel, no Upstash, no cloud service (supersedes the earlier hosting choice) | Decided |
 
 ### Left to the builder
 
 - Specific libraries and UI framework.
 - Exact SFMC "has a fallback" patterns per token type, and the full SFMC system-string list, validated against sample SFMC templates. Starter lists are in Appendix C.
-- OpenRouter model selection and fallback order.
+- Which local model runtime, if any, the owner approves for a later offline LLM stage.
 - Color-contrast method and dark-mode handling.
 - Heuristics separating content images from tracking pixels and spacers.
 - Concurrency and timeout values for link checks (starting values are suggested in section 9).
 
 ## 4. Architecture
 
-The system is one TypeScript app on Vercel functions, with Redis for state, around a standalone check engine; the browser, the API and the engine each have one job, and email content goes only to OpenRouter and Redis, while link hosts receive only URLs.
+The system is one self-hosted TypeScript app (a single Node.js process) around a standalone check engine; the browser, the API and the engine each have one job, and email content never leaves the host. Live link fetching is an optional module that is off by default.
 
-&#91;embedded content: system architecture · 3 layers, 2 external services\]
+&#91;embedded content: system architecture · 3 layers, no external services (ADR-006)\]
 
-Dashed boxes are optional or external: the LLM stage can be switched off, and link hosts, OpenRouter and Redis are the only outside services. The verdict stage reads rule findings and human overrides only.
+Dashed boxes are optional: the advisory stage (no model in Phase 1) and the link fetcher (off by default). There are no external services. The verdict stage reads rule findings and human overrides only.
 
 ### Component responsibilities
 
@@ -118,18 +121,18 @@ Dashed boxes are optional or external: the LLM stage can be switched off, and li
 | Browser pages | Render the verdict, queue, diffs and raw JSON; hold no business logic | JSON API and event stream |
 | JSON API | Validate input, create analyses, serve state, apply patches, export | `Analysis` and `Patch` schemas |
 | Event stream | Push stage progress, findings, link results and verdict changes | Server-Sent Events (section 6) |
-| Session store | Hold analyses, the event log and the link-result cache in Redis, with a short time-to-live | `get`, `put`, `list` behind a storage interface |
-| Check engine | Parse, run rules, orchestrate link checks and LLM calls, compute the verdict; no web dependencies | `run(input, profile, options)` returning an event emitter |
+| Session store | Hold analyses, the event log and the link-result cache in memory (or an optional local file store), with a short time-to-live | `get`, `put`, `list` behind a storage interface |
+| Check engine | Parse, run rules, compute the verdict; no web or network dependencies; link results and any advisory stage are supplied by the API layer | `analyze(input, options)` returning a report |
 | Patch engine | Validate, apply and re-anchor text edits | `Patch`, offset map |
 | Platform profile | SFMC token syntax, system strings and link rules; new platforms add a profile, not engine code | Profile config |
-| Link checker | Classify, resolve tokens, fetch, capture landing pages | `LinkResult` |
-| LLM client | Build structured extracts, call OpenRouter, validate output, cache | Findings and patches |
+| Link checker | A port with three modes (off by default, recorded, live opt-in); classify, resolve tokens from brand samples, fetch, capture landing pages | `LinkResult` |
+| Advisory stage | Optional and deferred: a provider interface with a stub; a future provider must be on this machine or the owner's private network | Findings and patches |
 
 ### Data flow
 
-1. The UI posts the HTML; the API validates it, creates an analysis in Redis, returns its ID, and keeps analyzing in the background after responding.
-2. The UI opens the event stream, which reads the analysis's event log from Redis. The engine parses and writes static findings to the log within 500 ms.
-3. Link checks run in parallel and stream results. LLM calls start when their inputs are ready; the landing-page call waits for link results. Neither blocks the verdict.
+1. The UI posts the HTML; the API validates it, creates an analysis in the session store, returns its ID, and keeps analyzing in the background after responding.
+2. The UI opens the event stream, which reads the analysis's event log from the session store. The engine parses and writes static findings to the log within 500 ms.
+3. Link results come from the link-checker mode in use (none when it is off) and stream as they arrive. An advisory stage, if one exists, never blocks the verdict.
 4. The verdict recalculates as findings arrive and is final once rules and link checks finish.
 5. The user applies fixes from the queue. The patch engine edits the text, deterministic checks re-run, and the verdict updates.
 6. Export renders the stored analysis as a self-contained HTML report.
@@ -146,7 +149,7 @@ interface Analysis {
   id: string;
   createdAt: string;
   input: { html: string; subject?: string; preheader?: string;
-           profile: "sfmc"; llmEnabled: boolean };
+           profile: "sfmc"; llmEnabled: boolean /* reserved */ };
   stages: Record<StageName, StageState>;   // parse | static | links | llm | verdict
   findings: Finding[];
   links: LinkResult[];
@@ -203,7 +206,7 @@ One JSON API feeds every viewer. This surface is a *Proposed* starting point; th
 
 | Capability | Endpoint (proposed) | Request | Response |
 | --- | --- | --- | --- |
-| Create analysis | `POST /api/analyses` | `html`, optional `subject`, `preheader`, `profile`, `llm` (bool) | `201` with `id`; analysis starts immediately |
+| Create analysis | `POST /api/analyses` | `html`, optional `subject`, `preheader`, `profile`, `llm` (bool, reserved) | `201` with `id`; analysis starts immediately |
 | Fetch analysis | `GET /api/analyses/:id` | none | Full `Analysis` JSON (used by the raw data page and the export) |
 | Stream progress | `GET /api/analyses/:id/events` | none | Server-Sent Events stream (below) |
 | Record override | `PUT /api/analyses/:id/overrides/:findingId` | `note` | Updated verdict and finding |
@@ -212,7 +215,7 @@ One JSON API feeds every viewer. This surface is a *Proposed* starting point; th
 | Apply fixes | `POST /api/analyses/:id/patches/apply` | `patchIds[]` | Applied patches, new `currentHtml`, re-run results, updated verdict |
 | Dismiss fix | `POST /api/analyses/:id/patches/:patchId/dismiss` | none | Updated patch |
 | Export report | `GET /api/analyses/:id/export.html` | none | Self-contained HTML file |
-| Raw page extras | `GET /api/health` | none | LLM calls remaining today, version |
+| Raw page extras | `GET /api/health` | none | Version, link-check mode, storage mode |
 
 ### Streaming events
 
@@ -226,7 +229,7 @@ Server-Sent Events fits the one-way flow from server to browser and needs no ext
 | `verdict` | `Analysis.verdict` | Each time the verdict changes |
 | `complete` | `{ elapsedMs }` | All stages finished |
 
-The engine appends every event to a per-analysis log in Redis. Each stream connection reads that log from the last event ID the client saw (the standard Last-Event-ID header), so a late or reconnecting client replays what it missed and then follows live events, and any function instance can serve any request. The create endpoint keeps the analysis running after it responds (for example with Vercel's waitUntil). A client that does not support streaming can poll `GET /api/analyses/:id` for the same data.
+The engine appends every event to a per-analysis log in the session store. Each stream connection reads that log from the last event ID the client saw (the standard Last-Event-ID header), so a late or reconnecting client replays what it missed and then follows live events, and a restart that keeps the file store loses nothing. The create endpoint keeps the analysis running in the same process after it responds. A client that does not support streaming can poll `GET /api/analyses/:id` for the same data.
 
 ### Error contract
 
@@ -236,7 +239,6 @@ The engine appends every event to a per-analysis log in Redis. Each stream conne
 | 404 | Unknown analysis or patch | `{ error: "not_found" }` |
 | 409 | Patch conflict or stale patch | `{ error: "patch_conflict", conflictsWith: [...] }` |
 | 413 | HTML larger than 2 MB | `{ error: "too_large", limitBytes }` |
-| 429 | LLM daily budget exhausted (create still succeeds with LLM stage skipped) | `{ error: "llm_budget" }` |
 
 ## 7. Parser and patch engine
 
@@ -300,8 +302,8 @@ The deterministic layer owns the verdict, and every result is repeatable and exp
 | SUBJ-002 | Subject over about 70 characters | Blocker | None |
 | SUBJ-003 | ALL CAPS, repeated punctuation, or token in subject | Warning | None |
 | PRE-001 | Preheader too long, missing or repeats subject | Warning | None |
-| IMG-001 | Missing alt on a content image | Blocker | None (LLM may suggest text) |
-| IMG-002 | Junk alt text such as a filename | Warning | None (LLM may suggest text) |
+| IMG-001 | Missing alt on a content image | Blocker | None |
+| IMG-002 | Junk alt text such as a filename | Warning | None |
 | CMP-001 | No unsubscribe link or SFMC unsubscribe string | Blocker | None |
 | CMP-002 | No physical address detected | Warning | None |
 | TXT-001 | Leftover text: lorem ipsum, `[Insert ...]`, TODO | Warning | None |
@@ -325,13 +327,25 @@ The deterministic layer owns the verdict, and every result is repeatable and exp
 
 Links are the key risk area and the slowest check, so they run in parallel after the instant static pass and stream results as each link finishes. A link the system cannot verify is shown as "unverified", never as a blocker.
 
+### Link-check modes (offline by default)
+
+Fetching a link sends a request to a host named in the email, so it is the only feature that can cause network traffic. The link checker is a port with three modes, set in `config/app.json`:
+
+| Mode | Behavior | Use |
+| --- | --- | --- |
+| `off` (default) | No request is made. Links get the static rules only and are shown as "not verified" | Shipped configuration; air-gapped use |
+| `recorded` | Link results are read from a supplied file (the same `LinkResult` shape) | Demos, tests, and results gathered on a network the owner approves |
+| `live` | Real HEAD and GET requests under the fetcher safety rules below. Needs an explicit operator opt-in (`linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`). URLs only are sent, never email content, cookies or credentials | Optional; never enabled in the shipped configuration |
+
+Without link results, an apex link is a Review warning (never a blocker) and a tokenized link is "unverified (tokenized)". Turning link checking off therefore weakens detection but cannot create a false blocker. Only the `src/network/` module may open a socket; `analyze()` stays pure.
+
 ### Per-link pipeline
 
 1. **Classify.** Exempt links (`mailto:`, `tel:`, `#`, SFMC system strings) skip fetching.
 2. **Static rules.** Format, placeholder, scheme, host and suspicious-pattern checks run with no network.
-3. **Resolve tokens.** A URL containing tokens is resolved with sample values generated by the LLM as needed; only token names are sent, never email content. Generated values are stored on the analysis so re-runs are repeatable, and a link checked with a generated value is at most a warning, never a blocker. If the LLM is off or a value cannot be generated, the link becomes `unverified (tokenized)`.
-4. **Fetch.** Send a lightweight `HEAD` request first; fall back to `GET` when the site rejects it. Follow redirects up to a configured limit and record the chain, the final URL, whether the domain changed, and any https downgrade.
-5. **Capture landing page.** Record final status, page title, main heading, and a short text excerpt. The excerpt feeds the LLM landing-page match. Mechanical soft-404 signs are flagged deterministically.
+3. **Resolve tokens.** A URL containing tokens is resolved with the sample values in the brand configuration (`tokenSampleValues`); a model never generates them and no email content is used. A link checked with a sample value is at most a warning, never a blocker. If no sample exists the link becomes `unverified (tokenized)`.
+4. **Fetch (live mode only).** Send a lightweight `HEAD` request first; fall back to `GET` when the site rejects it. Follow redirects up to a configured limit and record the chain, the final URL, whether the domain changed, and any https downgrade.
+5. **Capture landing page.** Record final status, page title, main heading, and a short text excerpt. The excerpt is shown in the report and can feed a later advisory check. Mechanical soft-404 signs are flagged deterministically.
 6. **Classify result.** Map the outcome to a link state (below).
 
 ### Link states
@@ -357,63 +371,46 @@ These starting values are *Proposed*; the builder tunes them against the 5-secon
 | Per-host concurrency | 2 requests, with a short delay | Avoids tripping bot protection |
 | Per-request timeout | 4 seconds, one retry on network error | Slow hosts become "unverified" rather than stalling the verdict |
 | Redirect limit | 5 hops | Beyond this the chain itself is a finding |
-| Cache | By final-resolved URL in Redis; configurable TTL | Repeated URLs and re-runs after a fix cost no extra requests |
+| Cache | By final-resolved URL in the session store; configurable TTL | Repeated URLs and re-runs after a fix cost no extra requests |
 
 ### Fetcher safety
 
-The fetcher requests URLs taken from untrusted email content, so it is an egress and server-side request forgery (SSRF) surface. It must refuse private, loopback and link-local IP ranges, cloud metadata addresses, and non-http(s) schemes, re-check the destination after every redirect, cap response size, and never send cookies or credentials. A blocked internal host is reported as LINK-005, not fetched.
+The fetcher requests URLs taken from untrusted email content, so it is an egress and server-side request forgery (SSRF) surface. It must refuse private, loopback and link-local IP ranges, cloud metadata addresses, and non-http(s) schemes, re-check the destination after every redirect, cap response size, and never send cookies or credentials. A blocked internal host is reported as LINK-005, not fetched. Live mode is opt-in only: the shipped configuration sets `linkCheck.mode` to `off`, and the fetcher module is the only code allowed to open a socket.
 
-## 10. LLM layer
+## 10. Advisory review layer (deferred; offline only)
 
-The LLM is advisory only: it adds findings and suggested fixes, but it never decides the verdict. OpenRouter is the provider (*Decided*). The LLM client is an interface with three implementations: OpenRouter, the Anthropic API, and a stub that returns recorded responses for tests and for development on a network that blocks the providers. Config selects one. With OpenRouter, only free (:free) models are used. Free models share 20 requests per minute and 50 per day, or 1,000 per day on an account with purchased credits; the owner's account is on the 1,000 tier, so the constraints are noise and data policy, not budget.
+**Owner decision, 2026-12-01 (ADR-006).** The product must run completely offline. No email content may reach any third party, and a model hosted by a third party (OpenRouter, the Anthropic API or any other router or hosted endpoint) retains prompts, which is against the owner's terms. Phase 1 therefore ships **without an LLM stage**. The advisory layer keeps its seam so a locally hosted model can be added later with the owner's approval, but nothing in Phase 1 calls a model.
 
-### Role and limits
+### What Phase 1 contains
 
-- LLM findings are tagged `source: llm`, carry a confidence level, and are capped at *Warning* unless a human promotes them.
-- LLM-suggested fixes always enter the review queue labeled "AI-suggested" with a preview, and are never auto-applied.
-- A finding that does not point to an exact span of the HTML is dropped. The engine verifies the span exists, which also lets LLM suggestions use the same patch model as rule fixes.
+- The `llm` stage exists in the schema and the progress stream and always reads "skipped" while no model is configured.
+- `config/models.json` allows only the `stub` provider (recorded responses, used by tests). The configuration schema rejects `openrouter`, `anthropic` and any provider whose address is not on this machine or the owner's private network.
+- The finding vocabulary for model output (`source: llm`, `confidence`, "AI-suggested" patches) stays in the schema as a seam. Nothing produces such findings.
+- The plain-English summary at the top of the report is generated from the deterministic findings by a fixed template, with no model.
 
-### Tasks by phase
+### Can inference run offline without a local model?
 
-| Task | Phase | What it does |
+No. Language-model inference needs model weights and a runtime on the machine, however they are packaged; there is no way to get inference without a local model. The honest options:
+
+| Option | What it is | Status |
 | --- | --- | --- |
-| Blank-token read test | 1 | Engine renders the email with each token blank; the LLM flags broken sentences such as "Hi , your order..." |
-| Landing-page match | 1 | Compares the CTA's promise with the captured page title, heading and excerpt |
-| Alt text quality | 1 | Judges alt text and suggests replacements; uses the image if a vision-capable model is available, otherwise filename and surrounding copy |
-| Cross-element consistency | 1 | Finds discounts, dates, promo codes and deadlines that disagree between subject, body, CTA and footer; flags past dates and wrong weekdays |
-| Plain-English verdict summary | 1 | Short summary at the top of the report and export |
-| Fix suggestions | 1 | Each with a one-line reason and a risk level |
-| AI-artifact sweep, typo and grammar, semantic link sanity | 1 | Leftover placeholders, invented claims, unsupported superlatives; anchor text, destination and copy that disagree; wrong locale or brand |
-| Screen-reader transcript | 2 | Linear reading of the email as assistive tech would present it |
-| AMPscript explainer and sanity check | 2 | Plain-English explanation of AMPscript blocks |
-| Subject and preheader variants | 2 | Alternatives that respect the length rules |
-| Natural-language brand rules | 2 | For example "discounts must never exceed 30%" |
-| Ask-the-report chat | 3 | Questions answered from the findings |
-| Override learning | 3 | Proposes allowlist rules when the same finding is repeatedly marked OK |
-| Reviewer handoff note | 3 | Summary for the next reviewer |
+| A. No LLM | Phase 1 ships deterministic rules only | **Chosen for now** |
+| B. Deterministic advisory heuristics | Fixed rules for part of the old LLM list: a blank-token read test (render each token blank and look for artifacts such as "Hi ," or doubled spaces), cross-element consistency (discounts, dates and weekdays compared across subject, body and footer, with an injected clock), a template summary. Findings are capped at Warning | Candidate, **not committed**; needs the owner's approval before it enters scope |
+| C. Locally hosted model | Weights and a runtime on this machine or inside the owner's network, behind the provider seam | Deferred; needs the owner to approve a runtime and where the weights come from |
 
-### Call design
+Where each task from the earlier LLM list stands: blank-token read test (B), cross-element consistency (B), landing-page match (needs link results; B only partly), alt-text quality (B only for junk and repeats), AI-artifact, typo and semantic link checks (C only), sample values for tokenized URLs (brand configuration, never generated), fix suggestions (deterministic fixes only), plain-English summary (template).
 
-The engine sends structured extracts (links, text blocks, alt text, rendered token variants), not raw HTML. Work is grouped into about four calls per analysis. When the email has tokenized URLs, one small extra call runs first to generate sample token values so link checks can fetch them. The first three calls then run in parallel:
-
-1. Content and consistency
-2. Links and landing pages
-3. Alt text and accessibility
-4. Fixes and summary (runs last because it reads the other results)
-
-### Guardrails
+### Guardrails that stay if a model is ever added
 
 | Guardrail | Behavior |
 | --- | --- |
+| Local only | The provider address must be loopback or a private network address; any other address is refused when the configuration loads. No online router, ever |
+| Advisory only | Findings are tagged `source: llm`, carry a confidence level, are capped at Warning, and never feed the verdict |
+| Verified spans | A finding that does not point to an exact span of the HTML is dropped; suggested fixes use the same patch model, are labeled "AI-suggested", previewed, and never auto-applied |
 | Schema-validated output | Responses must parse against the findings schema; failures are discarded |
-| Failure isolation | A failed or timed-out call marks that stage "skipped"; the deterministic report still completes |
-| Confidence floor | Low-confidence findings sit behind a "show more" toggle |
-| Toggle | LLM layer can be turned off per analysis |
-| Cache | Results cached by a hash of the extract content and prompt version |
-| Model config | Pinned list of free models, each with its recorded data policy, used as a fallback chain; never the openrouter/free router, which picks a random model; back off on HTTP 429 |
-| Budget visibility | The raw page shows the remaining daily call count from OpenRouter's quota counter; the client also stays under 20 requests per minute, and an analysis uses about five calls |
-| Data handling | Every request sets data\_collection to deny, and zdr to true where the chosen model has a zero-data-retention endpoint. Treat the layer as sample-content-only until that model's retention policy is verified (section 19) |
-| Prompt injection | Email content is data; extracts are delimited, and LLM output can only produce findings and patches that pass span and schema validation |
+| Failure isolation | A failed or timed-out call marks the stage "skipped"; the deterministic report still completes |
+| Prompt injection | Email content is data; extracts are delimited, and output can only produce findings and patches that pass span and schema validation |
+| Toggle and cache | The stage can be turned off per analysis; results are cached by a hash of the extract and prompt version |
 
 ## 11. Verdict and ranking
 
@@ -476,24 +473,24 @@ Five surfaces share one JSON data source, so a UI bug can be separated from a ba
 
 | Page | Purpose | Contents |
 | --- | --- | --- |
-| Analyze (polished UI) | Main workflow | Paste box; optional subject and preheader; profile choice; LLM toggle; "load broken sample" button. After a run: large GO/NO-GO banner, ranked blockers each with **Fix** and **Mark as OK**, category pass/warn/fail breakdown, HTML with inline highlights, rendered preview with offending elements outlined, plain-English summary |
-| Raw data | Backend verification | Plain, unstyled output of every stage: findings JSON, stage timings, link results, LLM inputs and outputs, remaining daily LLM call count |
+| Analyze (polished UI) | Main workflow | Paste box; optional subject and preheader; profile choice; "load broken sample" button. After a run: large GO/NO-GO banner, ranked blockers each with **Fix** and **Mark as OK**, category pass/warn/fail breakdown, HTML with inline highlights, rendered preview with offending elements outlined, plain-English summary |
+| Raw data | Backend verification | Plain, unstyled output of every stage: findings JSON, stage timings, link results, link-check mode, storage mode |
 | Review queue | Decide on fixes | One row per proposed change: the finding it resolves, before/after edit, reason, risk level, and a rule or "AI-suggested" label. Actions: apply, dismiss, apply selection |
 | Applied changes | Audit what changed | Each applied change in order with an exact before/after diff, and the current HTML |
 | HTML export | Share the result | Self-contained report: verdict, summary, findings, overrides, applied changes |
 
 ### Progress experience
 
-A progress bar is driven by the streamed stage events: parse, static checks, link checks (n of m), LLM review, verdict. Static results appear first and the verdict updates as results arrive, so the user sees a provisional state within about 500 ms rather than a blank wait. Target: a final verdict in under about 5 seconds with 50+ links (NFR-01).
+A progress bar is driven by the streamed stage events: parse, static checks, link checks (n of m, shown as skipped when link checking is off), advisory (skipped), verdict. Static results appear first and the verdict updates as results arrive, so the user sees a provisional state within about 500 ms rather than a blank wait. Target: a final verdict in under about 5 seconds with 50+ links (NFR-01).
 
 ### Interaction rules
 
-- Deterministic fixes apply in one click; LLM-generated fixes show a preview first.
+- Deterministic fixes apply in one click; AI-suggested fixes (none while no model is configured) show a preview first.
 - Applying a fix re-runs deterministic checks, so the banner and counts visibly update.
 - While the verdict is provisional (links still running), the banner shows the current state labeled "checking" and never presents a final GO.
 - The rendered preview and highlights are display aids; they never feed back into the HTML text.
 - "Unverified" links are visually distinct from broken ones. Exempt links (mailto, tel, anchors, SFMC system strings) appear in a collapsed Review list for a human glance; they carry no severity and add nothing to the warning count.
-- The "load broken sample" email is a first-class deliverable: it exercises every Phase 1 blocker, a redirect, an unverified link, and an LLM-only warning.
+- The "load broken sample" email is a first-class deliverable: it exercises every Phase 1 blocker, a redirect, and an unverified link (using recorded link results).
 
 ## 14. Quality attributes
 
@@ -506,17 +503,17 @@ The demo targets one user at a time, so the design optimizes for speed, trust an
 | Parse and protected-region pass | 100 ms | Single pass over typical emails (under 200KB) |
 | Static deterministic checks | 300 ms | Pure functions over parsed data; first findings streamed by 500 ms |
 | Link checks, 50+ links | about 3.5 s | 16-way concurrency, 4 s timeout, cache; slow hosts degrade to "unverified" |
-| LLM review | Off the critical path | Verdict does not wait for it; its stage may finish after the verdict is final |
+| Advisory stage | Absent in Phase 1 | Reads "skipped"; never on the critical path |
 | Verdict | under 50 ms | Recomputed incrementally as findings arrive |
 
-The 5-second target applies with the LLM toggled off. Redis writes and event-log reads add per-event latency, so events are batched and the overhead is measured early. LLM findings arrive later and update the report without changing the verdict.
+The 5-second target applies when link results are recorded or live. With link checking off the whole analysis is local and should finish in well under a second. Events go to an in-memory log, so per-event latency is negligible.
 
 ### Reliability and failure handling
 
 | Failure | Behavior |
 | --- | --- |
 | Link host times out or blocks bots | Link marked `unverified`; analysis continues |
-| OpenRouter error, timeout or 429 | Stage marked "skipped"; retry with backoff and model fallback, then skip |
+| Advisory stage unavailable | Stage reads "skipped"; the deterministic report is unaffected |
 | Malformed HTML or token syntax | Reported as findings; parser never throws to the user |
 | Patch conflict or stale patch | Rejected with the conflicting patch named; queue refreshed |
 | SSE connection drops | Client reconnects and replays events from the last seen sequence number |
@@ -524,21 +521,21 @@ The 5-second target applies with the LLM toggled off. Redis writes and event-log
 
 ### Security and privacy
 
-- **Egress is limited to three paths:** live link fetches (URLs only), OpenRouter calls (structured extracts) and Redis state (the pasted HTML, kept for a short time-to-live of about an hour, over TLS). The first two are logged on the raw page so the owner can see where content went (anti-goal: content sent somewhere unintended).
+- **No egress by default.** The product opens no outbound connection unless the operator enables live link checking, and then only HEAD and GET requests to hosts named in the email (URLs only, no cookies, no credentials). An egress test fails on any outbound socket, DNS lookup or fetch, and an architecture test forbids network imports outside `src/network/`.
 - **SSRF protection** on the fetcher as described in section 9.
-- **Sample content only** for the LLM layer until prompt-retention is confirmed.
-- **No secrets in the client.** The OpenRouter key lives only on the server.
+- **Data at rest.** Pasted HTML lives in process memory by default and is never written to disk. The optional file store writes only under a configured data directory, with a short time-to-live and a purge on start; the directory is the operator's to protect.
+- **No remote assets.** The UI bundles its own fonts, scripts and styles; the preview frame blocks all remote loads (a remote image would reveal that the email was opened); the export is self-contained. No CDN, analytics or telemetry.
 - **Safe rendering.** The preview renders pasted HTML in a sandboxed frame with scripts disabled and remote loads blocked; the pasted HTML is never injected into the app's own DOM.
 - **Export safety.** The export escapes pasted content so a report never executes the email's markup.
 - **No real subscriber data.** The spec forbids it; token resolution uses synthetic sample values. Analysis IDs are unguessable random tokens, because there are no accounts.
 
 ### Observability
 
-The raw data page is the primary observability tool for the demo. It exposes stage timings, per-link results, LLM inputs and outputs, cache hit rates and the remaining daily LLM calls. The server also writes structured logs with the analysis ID, stage and duration, with email content excluded by default.
+The raw data page is the primary observability tool for the demo. It exposes stage timings, per-link results, cache hit rates, the link-check mode and the storage mode. The server also writes structured logs with the analysis ID, stage and duration, with email content excluded by default.
 
 ### Path to production
 
-The service is an app around a standalone check engine library with a thin storage interface and an event emitter. To grow toward the full pipeline (approach C in section 16), add a durable database beside Redis, move link checks and LLM calls to a queue with workers, and add authentication. The engine, schema and API do not change.
+The service is an app around a standalone check engine library with a thin storage interface and an event emitter. To grow toward the full pipeline (approach C in section 16), add a durable database beside the local store, move link checks and any model calls to a queue with workers, and add authentication. The engine, schema and API do not change.
 
 ## 15. Testing and acceptance
 
@@ -553,7 +550,8 @@ The demo is accepted when a deliberately broken sample email produces a fast, co
 | Patch engine | Apply, conflict, re-anchor | Overlapping patches rejected; stale patches dropped; apply-all equals sequential apply |
 | Property tests | Randomized patch sequences | Protected regions never change under any patch sequence; offsets stay valid after each apply |
 | Link subsystem | Local test server with scripted responses | Redirect chains, HEAD rejected then GET ok, timeout, soft-404, https downgrade, private-IP refusal |
-| LLM layer | Recorded fixtures and a stub provider | Invalid JSON dropped; span not found dropped; 429 backs off; failure leaves deterministic report intact |
+| Advisory layer | Stub provider and recorded fixtures | Stage reads "skipped"; a provider configuration with an online or non-private address is refused |
+| Egress | A harness that throws on any outbound socket, DNS lookup or fetch | Analyze, serve and export the broken sample with every network primitive blocked; no network imports outside `src/network/` |
 | API contract | Schema validation of every response and event | Payloads match the shared schema; SSE replay after reconnect |
 | End to end | Browser test over the broken sample | Banner, ranked blockers, fix apply and dismiss, override, export |
 
@@ -562,26 +560,28 @@ The demo is accepted when a deliberately broken sample email produces a fast, co
 | # | Criterion | Linked requirement |
 | --- | --- | --- |
 | AC-1 | The broken sample yields NO-GO with its top blockers ranked by blast radius | FR-03, section 11 |
-| AC-2 | A 50-link email reaches a final verdict in under about 5 seconds with LLM off | NFR-01 |
+| AC-2 | A 50-link email reaches a final verdict in under about 5 seconds (recorded mode, or live mode against a local test server) | NFR-01 |
 | AC-3 | The same input and link results produce an identical verdict on repeated runs | NFR-03 |
 | AC-4 | Applying every deterministic fix leaves AMPscript, system strings and conditional comments byte-identical | NFR-05 |
-| AC-5 | Disabling or failing the LLM still yields a complete deterministic report | NFR-04 |
+| AC-5 | An absent, skipped or failing advisory stage still yields a complete deterministic report | NFR-04 |
 | AC-6 | A link behind bot protection shows "unverified" and does not create a blocker | NFR-06 |
 | AC-7 | Marking a blocker OK flips the verdict live and shows in the export | FR-18 |
 | AC-8 | The raw data page matches the polished UI for the same analysis | FR-20 |
 | AC-9 | On a corpus of clean sample emails, blocker false-positive count is zero | Anti-goal: noise |
+| AC-10 | With the network disconnected and link checking off, the app starts, analyzes the broken sample, applies a fix, marks a blocker OK and exports the report; the egress test fails on any outbound connection attempt | NFR-07, NFR-09 |
 
 ## 16. Architecture decisions
 
-Five decisions shape the system; three are recorded in full below. Deciders for all records: the product owner and the lead builder.
+Six decisions shape the system; four are recorded in full below. Deciders for all records: the product owner and the lead builder.
 
 | ADR | Decision | Status | Rejected alternatives |
 | --- | --- | --- | --- |
-| ADR-001 | One TypeScript app on Vercel functions with a standalone check engine | Accepted (chosen in rough spec) | Mostly-in-browser (B); full pipeline (C) |
+| ADR-001 | One self-hosted TypeScript app with a standalone check engine | Accepted (chosen in rough spec; hosting changed by ADR-006) | Mostly-in-browser (B); full pipeline (C) |
 | ADR-002 | Fixes are exact text edits, never re-serialization | Proposed | DOM rewrite; template-aware AST rewrite |
 | ADR-003 | LLM is advisory; the verdict is deterministic | Proposed | LLM-in-the-loop verdict; LLM-only review |
 | ADR-004 | Server-Sent Events for progress | Proposed | WebSockets; polling only |
-| ADR-005 | Session state in Redis behind a storage interface, because Vercel functions share no memory | Accepted | In-memory state; browser-held state; a separate Node host |
+| ADR-005 | Session state in Redis behind a storage interface, because Vercel functions share no memory | **Superseded by ADR-006** | In-memory state; browser-held state; a separate Node host |
+| ADR-006 | The product runs completely offline: self-hosted, no cloud services, no online model, live link checks opt-in | Accepted (owner decision, 2026-12-01) | Cloud design with privacy flags; offline default with an optional cloud LLM |
 
 ### ADR-001: One app with a clean engine inside
 
@@ -589,13 +589,13 @@ Five decisions shape the system; three are recorded in full below. Deciders for 
 
 **Context.** The demo needs one data source with two viewers, instant static results, parallel link checks, and a credible path to production.
 
-**Decision.** Build a single TypeScript app deployed on Vercel functions, with Redis for session state. The check engine is a standalone library with no web dependencies. One JSON API and one stream feed every viewer.
+**Decision.** Build a single TypeScript app run as one self-hosted Node.js process, with in-memory or local-file session state (hosting changed by ADR-006). The check engine is a standalone library with no web dependencies. One JSON API and one stream feed every viewer.
 
 | Dimension | A. One app, clean engine (chosen) | B. Mostly in the browser | C. Full pipeline |
 | --- | --- | --- | --- |
 | Complexity | Low to medium | Low | High |
 | Cost | Low | Lowest | Highest (queue, database, workers) |
-| Scalability | Stateless functions plus Redis; seams for growth | Per-browser; link checks still need a backend | Best |
+| Scalability | One process plus a storage interface; seams for growth | Per-browser; link checks still need a backend | Best |
 | Team familiarity | One language and repo | Two logic locations | Many moving parts |
 | Reuse for API or CI | High: engine is a library | Low: logic must be rebuilt | High |
 | Raw-data page | Natural | Awkward | Natural |
@@ -655,6 +655,33 @@ Five decisions shape the system; three are recorded in full below. Deciders for 
 
 - [ ] Log LLM findings that humans promote or dismiss, to inform the confidence floor and the later override-learning feature.
 
+### ADR-006: Completely offline operation
+
+**Status:** Accepted. **Date:** 2026-12-01. **Deciders:** the product owner (decided in chat) and the lead builder.
+
+**Context.** The owner's terms forbid sending email content to any party that retains prompts, and any hosted model, router or cloud store retains or may retain what it receives, whatever privacy flags are set. The original design used a hosted LLM (OpenRouter or the Anthropic API), Redis on Upstash, and Vercel functions, so email content crossed the network on all three paths. The product must be usable where no content may leave the machine.
+
+**Decision.** The finished product runs completely offline. It is a self-hosted Node.js process that serves the API, the event stream and the UI; session state is in memory with an optional local file store; there is no online LLM and Phase 1 has no LLM stage; link checking is a port whose default mode (`off`) makes no network call, with `recorded` results for demos and an explicit opt-in `live` mode. Enforcement is by construction (an architecture test forbids network imports outside `src/network/`), by test (an egress test blocks every network primitive while the full flow runs) and by configuration (the provider schema rejects online providers).
+
+| Dimension | A. Cloud design with privacy flags | B. Offline, self-hosted (chosen) | C. Offline default plus optional cloud LLM |
+| --- | --- | --- | --- |
+| Email content leaves the host | Yes (model, Redis, host) | No | Only when the switch is on |
+| Complies with the owner's terms | No | Yes | Only while the switch stays off |
+| Complexity | Low | Low to medium | Medium (two modes to test and guard) |
+| Detection quality | Highest (LLM review, live links) | Deterministic rules only; links "not verified" unless recorded or live | Same as A when on |
+| Operations | Vercel and Upstash accounts | A Node process and a folder | Both |
+
+**Trade-offs.** Dead links are not caught unless link results are recorded or live mode is explicitly enabled, and the LLM review is gone for now. A switch that can send content to a cloud model (option C) is rejected because one misconfiguration or pasted key would break the owner's terms.
+
+**Consequences.** Easier: no accounts, no keys, no retention questions, a simple install, fast local analysis. Harder: link verification, any LLM feature, and install without internet (an offline bundle is a Phase 1 deliverable). Revisit if the owner approves a locally hosted model (section 10, option C) or an approved network for live link checks.
+
+**Action items.**
+
+- [ ] Add the architecture test and the egress test (done in the codebase before M3).
+- [ ] Build the link checker as a port with `off`, `recorded` and `live` modes (M3).
+- [ ] Build memory and local-file storage and the self-hosted server (M4).
+- [ ] Produce the offline bundle and run the egress and air-gap checks (M6).
+
 ## 17. Risks and mitigations
 
 The highest risks are noisy results and live link checks that produce false failures, because either one breaks trust in the tool.
@@ -666,11 +693,11 @@ The highest risks are noisy results and live link checks that produce false fail
 | Fetcher abused for SSRF | Medium | High | Private-range refusal, redirect re-validation, size caps, no credentials (section 9) |
 | Patch corrupts AMPscript | Low | High | Protected regions, span verification, property tests, byte-identical acceptance test |
 | SFMC fallback patterns are incomplete | Medium | Medium | Validate against sample SFMC templates; unknown patterns reported as "cannot determine", not blockers |
-| Email content retained by LLM provider | Unknown | High | data\_collection deny and zdr routing; sample-content-only until the model's policy is verified; LLM toggle; extracts instead of full HTML |
+| A network call carrying email content slips in (a dependency, telemetry, a remote asset in the preview) | Low | High | Egress test blocks every outbound primitive; architecture test forbids network imports outside the link-checker module; no remote assets in the UI; dependency review |
 | Latency target missed on large link counts | Medium | Medium | Parallelism, cache, static-first streaming, provisional verdict state |
 | Demo scope creep into Phase 2 checks | Medium | Low | Phase gates in section 18 |
-| Free-model rate limits or data policies change | High | Medium | Pinned models with recorded policies, fallback chain, 429 backoff; a failed LLM stage shows "skipped" and the verdict is unaffected; daily counter on the raw page |
-| Redis free-tier command quota is exhausted | Medium | Medium | Batch event writes, back off stream polling, short TTLs; move to pay-as-you-go if the 500K monthly commands run out |
+| The offline install cannot fetch dependencies on the target machine | Medium | Medium | Offline bundle built in M6; lockfile committed; install tested with the network disconnected |
+| Link checking is off, so dead links are not caught | High | Medium | Shown clearly as "not verified"; recorded mode for results gathered on an approved network; live mode available as an explicit opt-in |
 
 ## 18. Phasing and traceability
 
@@ -678,8 +705,8 @@ Phase 1 delivers a convincing end-to-end demo on a deliberately broken sample; l
 
 | Phase | Scope | Requirements | Exit gate |
 | --- | --- | --- | --- |
-| 1. Demo | Parser and patch engine; links, UTMs, tokens, subject, alt text, unsubscribe; SFMC profile; verdict; streaming progress; raw and polished pages; review queue and applied changes; HTML export; first-demo LLM list; broken sample email | FR-01 to FR-11 (unsubscribe), FR-15 to FR-22; NFR-01 to NFR-08 | AC-1 to AC-9 pass |
-| 2. Breadth | Physical-address, leftover-text, accessibility and spam checks beyond the basics; LLM fast-follow list; per-brand rulesets in config | FR-11 (address), FR-12 to FR-14, FR-23, FR-24 (rulesets) | Brand ruleset changes behavior with no code change; contrast and clipping checks verified on a sample corpus |
+| 1. Demo | Parser and patch engine; links, UTMs, tokens, subject, alt text, unsubscribe; SFMC profile; verdict; streaming progress; raw and polished pages; review queue and applied changes; HTML export; offline-only operation; broken sample email | FR-01 to FR-11 (unsubscribe), FR-15 to FR-21 (FR-22 deferred); NFR-01 to NFR-09 | AC-1 to AC-10 pass |
+| 2. Breadth | Physical-address, leftover-text, accessibility and spam checks beyond the basics; LLM fast-follow list (only with an approved local model); per-brand rulesets in config | FR-11 (address), FR-12 to FR-14, FR-23, FR-24 (rulesets) | Brand ruleset changes behavior with no code change; contrast and clipping checks verified on a sample corpus |
 | 3. Production seams | Later LLM list; persistence; integration hooks; additional platform profile | FR-24 (remaining) | Engine unchanged when storage and queue are swapped in; a second profile loads without engine edits |
 
 ### Traceability to goals
@@ -693,11 +720,11 @@ Phase 1 delivers a convincing end-to-end demo on a deliberately broken sample; l
 | Raw data page and polished UI over one source | FR-20; sections 5, 6 and 13 |
 | HTML export | FR-21; section 13 |
 | Progress bar | FR-19; sections 6 and 13 |
-| LLM where it adds value | FR-22, FR-23; section 10 |
+| LLM where it adds value | Deferred (offline only); section 10 |
 
 ## 19. Decisions and open questions
 
-Nine of the ten questions from the first draft are resolved and written into this spec; the data-retention question remains open and now includes choosing the free models.
+Every question from the first draft is resolved. The two that were open (LLM data retention and LLM provider) are closed by ADR-006: the product is offline, so no provider is chosen and no retention policy applies. Two new questions are open.
 
 ### Resolved
 
@@ -708,57 +735,56 @@ Nine of the ten questions from the first draft are resolved and written into thi
 | Blocker list and subject limits | Confirmed: blockers as listed; warn at about 50 characters, block above about 70 | 8, 11 |
 | Mark as OK | Confirmed: a per-finding human override with a note | 11 |
 | Compliance placement | Unsubscribe in Phase 1, physical address in Phase 2 | 2, 18 |
-| Token sample values | The LLM generates them as needed from token names only; stored on the analysis; a link checked this way is at most a warning | 9, 10 |
+| Token sample values | The brand configuration supplies synthetic sample values; a model never generates them; a link checked this way is at most a warning | 9, 10 |
 | Undo | Dropped. Each fix is accepted or dismissed, and an accepted fix is final | 2, 6, 7, 12, 13 |
 | Input size limit | 2 MB | 2, 6, 14 |
-| Hosting | Vercel functions with Upstash Redis for session state; the session store is Redis-backed behind the same interface | 3, 4, 6, 14, 16, 20 |
+| Hosting and state | Self-hosted Node.js process; in-memory session state by default, optional local file store; no Vercel, Upstash or other cloud service (ADR-006) | 3, 4, 6, 14, 16, 20 |
+| LLM provider | None in Phase 1; no online provider or router is ever allowed (ADR-006) | 3, 10 |
+| Offline operation | The product makes no outbound connection by default; live link checking is an explicit opt-in mode (ADR-006) | 9, 14, 15, 20 |
 
 ### Still open
 
-- [ ] **LLM data retention.** The design already sets `data_collection: deny` on every request and `zdr: true` where the model allows it. The owner verifies the chosen model's endpoint policy on its OpenRouter model page and in the account privacy settings before any real email content is sent.
-- [ ] **LLM provider and models.** The owner chooses the provider: OpenRouter free models, or the Anthropic API using the organization's Claude Platform credits (a Team plan's owner claims them and creates the key). For OpenRouter, the owner picks the models and confirms each one's provider policy shows no training on prompts. For the Anthropic API, the owner records the retention terms of the account. Either way the pinned list and recorded policy go in config, and the key must belong to an account the owner is allowed to use for this project.
+- [ ] **Offline LLM inference (deferred).** Inference without a local model is not possible. The owner decides later whether to add advisory heuristics (section 10, option B) and whether a locally hosted model (option C) is acceptable, which runtime and where its weights would come from.
+- [ ] **Live link checking.** Whether the operator may ever enable `live` mode. It sends HEAD and GET requests to the hosts named in the email (URLs only), which is network egress, so the shipped configuration keeps it off.
 
 ## 20. Hosting and deployment
 
-The app deploys as one Vercel project with an Upstash Redis database attached, so there is no other server to run. Platform limits below are from Vercel's and Upstash's documentation as of December 2026 and should be rechecked at build time.
+The product is deployed as a self-hosted, offline bundle: one Node.js process on the owner's machine or inside the owner's network. There is no cloud account, no external database and no other server to run (ADR-006).
 
 | Concern | Design |
 | --- | --- |
-| Project shape | One Vercel project: the static UI plus TypeScript API routes that call the check engine library |
-| Runtime | Node.js functions; the engine has no web dependencies, so it runs unchanged in tests and locally |
-| Streaming | The event stream is a streamed response from a function. Each connection is its own invocation that reads the analysis's event log from Redis and ends when the analysis completes. A dropped connection reconnects with `Last-Event-ID` and loses nothing |
-| Background work | The create endpoint responds with the analysis ID and keeps analyzing after the response (for example with `waitUntil`). The analysis target is about 5 seconds; set the function's maximum duration well above that, within the plan's cap (300 seconds on the free plan) |
-| Request size | Vercel caps a function's request and response body at 4.5 MB. The app's own limit is 2 MB of HTML, which leaves room for the other fields |
-| State | Functions share no memory and may be reused or discarded at any time, so no request may depend on module-level variables. All state lives in Redis behind the storage interface |
-| Redis | Upstash Redis added through the Vercel Marketplace. Free plan: 500K commands per month, about 250 MB of data, 10 MB per request. Keys carry a time-to-live of about an hour |
-| Region | Keep the functions and the Redis database in the same region to cut per-event latency. Vercel's default function region is `iad1`; choose the Redis region to match |
-| Secrets | `OPENROUTER_API_KEY` (or ANTHROPIC\_API\_KEY, for the configured provider) is a server-side environment variable only, never sent to the browser. The key belongs to whichever account will pay for the calls and is created by that account's owner. Redis connection variables come from the Marketplace integration (names per its documentation) |
-| Configuration | The pinned free-model list, per-brand rulesets, concurrency values and the SFMC profile live in version-controlled config files, not environment variables |
-| Environments | Preview deployments per branch and one production deployment. The free Redis plan includes one database, so environments share it and every key is prefixed with the environment name |
-| Outbound requests | Live link checks run from Vercel's network. Its IP addresses are dynamic, so a site cannot allowlist them, and some sites block datacenter traffic; those links show "unverified", never as blockers |
-| Local development | A second storage implementation keeps state in memory, so the whole app and its tests run without Redis |
+| Project shape | One Node.js process serves the JSON API, the event stream and the static UI (built into the bundle) |
+| Runtime | Node.js, version pinned in the bundle; the engine has no web dependencies, so it runs unchanged in tests and in the server |
+| Streaming | Server-Sent Events from the same process. Each connection reads the analysis's event log from the session store from `Last-Event-ID` and ends when the analysis completes; a dropped connection reconnects and loses nothing |
+| Background work | The create endpoint responds with the analysis ID and keeps analyzing in the same process (an ordinary async task). The analysis target is about 5 seconds |
+| Request size | The server enforces the 2 MB HTML limit and rejects anything larger with 413 before reading the whole body |
+| State | The session store is behind the storage interface: in-memory by default (nothing on disk), or an optional local file store with a time-to-live, purged on start. State must still go through the interface, never through module-level variables, so a store can be swapped later |
+| Secrets | None are required. There are no API keys, tokens or accounts anywhere in the product |
+| Configuration | Version-controlled files in `config/`: `app.json` (link-check mode, storage mode, port), `models.json` (stub provider only), `brands/*.json`, and the SFMC profile |
+| Outbound requests | None by default. Live link checking is off in the shipped `app.json`; enabling it needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true` |
+| Install and update | An offline bundle (built output plus production dependencies, with a committed lockfile) is copied to the machine and started with one command. The install is tested with the network disconnected. An update is a new bundle |
+| Remote assets | None. Fonts, scripts and styles are bundled; the preview frame blocks remote loads; the export is self-contained |
+| Logging | Structured logs with the analysis ID, stage and duration to local output only, email content excluded |
 
 ### Deployment checklist
 
-- [ ] Create the Vercel project and connect the repository.
-- [ ] Add Upstash Redis from the Marketplace and confirm the connection variables are set for preview and production.
-- [ ] Set `OPENROUTER_API_KEY` (or the Anthropic key) in both environments.
-- [ ] Commit the pinned free-model list with each model's recorded data policy (section 19).
-- [ ] Set the maximum duration on the analysis routes and confirm the event stream stays open for a full analysis.
-- [ ] Run the broken sample email end to end on a preview deployment and check the acceptance criteria in section 15.
-- [ ] Confirm the raw data page shows the remaining daily LLM quota and the Redis command usage.
-- [ ] Promote to production once the preview passes.
+- [ ] Build the offline bundle and record the Node version it needs.
+- [ ] Copy it to a machine with the network disconnected, start it, and run the broken sample end to end (AC-10).
+- [ ] Confirm `config/app.json` has `linkCheck.mode: "off"` and `config/models.json` allows only the stub provider.
+- [ ] Run the egress test over the full flow and confirm it passes.
+- [ ] Confirm the raw data page shows the link-check mode, the storage mode and the version.
+- [ ] If a file store is used, confirm the data directory, the time-to-live and the purge on start.
 
-### Code rules that follow from this hosting
+### Code rules that follow from this design
 
 - Never keep analysis state in a variable that outlives a request; read and write through the storage interface.
-- Write events in batches to stay inside the Redis command quota, and back off stream polling when no new events arrive.
-- Treat the function's maximum duration as a hard stop: a stage that has not finished by then is marked "skipped" or "unverified" and the report still completes.
-- Keep the check engine free of Vercel-specific imports; only the thin API layer knows about the platform, which keeps a move to another host a small change.
+- Only the `src/network/` module may import a network primitive or open a socket. `analyze()` and everything under `checks/`, `verdict/`, `parser/`, `patch/`, `schema/` and `profiles/` stay free of them (an architecture test enforces this).
+- Keep the check engine free of web-framework and platform imports; only the thin API layer knows about the server.
+- No remote URLs in the UI, the export or any default configuration.
 
 ## 21. Build guide for the implementer
 
-Build the engine first and the screens last, in six milestones. This document is the source of truth; the appendices hold the reference data it points to. The only input still outstanding is the owner's choice of LLM provider and models (section 19), which blocks only milestone 6. Until then, develop against the stub provider with recorded responses, so no milestone depends on network access to a provider.
+Build the engine first and the screens last, in six milestones. This document is the source of truth; the appendices hold the reference data it points to. No external input is outstanding: the product is offline by design (ADR-006), so there is no online LLM, cloud store or hosting service to choose. Develop and test everything with the stub advisory provider and recorded link results, so no milestone needs network access.
 
 ### Working rules
 
@@ -766,9 +792,9 @@ Build the engine first and the screens last, in six milestones. This document is
 - Never re-serialize the HTML. All offsets refer to the original string, and every fix is a text edit (section 7).
 - Every rule is a pure function of parsed input plus configuration, and returns findings with an exact span.
 - The LLM can never create, clear or change a blocker (section 10, section 11).
-- Validate every API payload and every LLM response against the shared schema at runtime (NFR-08).
+- Validate every API payload (and every model response, if one is ever added) against the shared schema at runtime (NFR-08).
 - Fixtures must contain only synthetic data. Use `example.com`-style domains and made-up names.
-- Keep the engine free of Vercel and web-framework imports; only the thin API layer knows the platform (section 20).
+- Keep the engine free of network, Vercel and web-framework imports; only the `src/network/` module opens sockets and only the thin API layer knows the server (section 20).
 - Messages shown to users are written for a campaign manager, not a developer: short, plain and specific about what is wrong and where. No visual brand guidelines were supplied: use a clean, neutral, accessible style (WCAG AA contrast) and keep colours in a small set of design tokens so a brand can be applied later.
 
 ### Suggested repository layout
@@ -781,12 +807,12 @@ Proposed; the builder may change names but must keep the engine separate from th
   src/parse/              tolerant parser, protected-region masker, offset map
   src/rules/              one file per rule family, one function per rule ID (section 8)
   src/links/              classifier, token resolver, fetcher with SSRF guard, cache
-  src/llm/                extract builder, OpenRouter client, response validation
+  src/llm/                advisory seam: provider interface, stub provider, response validation (no online provider)
   src/patch/              patch engine: validate, apply, re-anchor
   src/verdict/            verdict, ranking, overrides
   src/profiles/sfmc.ts    SFMC profile (Appendix C)
-  src/storage/            storage interface, memory and Redis implementations
-/apps/web                 the Vercel project
+  src/storage/            storage interface, memory and local-file implementations
+/apps/server, /apps/web   the self-hosted Node server and the static UI
   api/                    analyses, events, overrides, patches, export, health
   ui/                     analyze, raw data, review queue, applied changes, export template
 /config                   brands/*.json, models.json (Appendix D)
@@ -796,7 +822,7 @@ DECISIONS.md              choices made where this spec was silent
 README.md                 how to run, test and deploy
 ```
 
-Library choices are the builder's. Starting points to evaluate: a tolerant HTML tokenizer that reports source positions (for example parse5 with location info, or htmlparser2 with start and end indices), a runtime schema validator such as Zod, `@upstash/redis` for Redis, and Vitest with fast-check for unit and property tests. Check current documentation before relying on any of them.
+Library choices are the builder's. Starting points to evaluate: a tolerant HTML tokenizer that reports source positions (for example parse5 with location info, or htmlparser2 with start and end indices), a runtime schema validator such as Zod, and Vitest with fast-check for unit and property tests. Check current documentation before relying on any of them.
 
 ### Milestones
 
@@ -804,24 +830,24 @@ Library choices are the builder's. Starting points to evaluate: a tolerant HTML 
 | --- | --- | --- | --- |
 | M1 | Engine core | Schemas, parser, protected regions, offset map, patch engine | Parser corpus passes; patch property tests pass; AC-4 holds on synthetic patches |
 | M2 | Deterministic rules | Static link rules, UTM, tokens, subject and preheader, alt text, compliance, leftover text; verdict, ranking, overrides | Unit test per rule ID; AC-1 and AC-3 hold with link results stubbed |
-| M3 | Network checks | Link classifier, token resolver, fetcher with SSRF guard, redirect and landing-page capture, cache, link states | Link-server tests pass; AC-6 holds; private ranges refused |
-| M4 | API and streaming | Endpoints, event log, memory and Redis stores, raw data page | API contract tests pass; reconnect replays events; AC-8 holds for the raw page |
+| M3 | Link checking (offline first) | Link-checker port with modes off, recorded and live; classifier, token resolver (brand samples), live fetcher with SSRF guard (opt-in), redirect and landing-page capture, cache, link states | Link-server tests pass; AC-6 holds; private ranges refused; the default mode makes no network call |
+| M4 | API and streaming | Endpoints, event log, memory and local-file stores, self-hosted Node server, raw data page | API contract tests pass; reconnect replays events; AC-8 holds for the raw page |
 | M5 | Screens | Analyze page, review queue, applied changes, progress bar, HTML export | End-to-end test over the broken sample; AC-2 and AC-7 hold |
-| M6 | LLM and ship | LLM layer with guardrails, summary, fix suggestions, broken sample polish, Vercel deployment | AC-5 and AC-9 hold; deployment checklist in section 20 complete |
+| M6 | Offline hardening and ship | Advisory seam (stub only), template summary, broken sample polish, egress test over the full flow, offline bundle | AC-5, AC-9 and AC-10 hold; deployment checklist in section 20 complete |
 
 Phase 2 and Phase 3 work (section 18) starts only after M6.
 
 ### Definition of done
 
 - Every requirement marked P1 in section 2 is implemented and traceable to a test.
-- All acceptance criteria AC-1 to AC-9 in section 15 pass on a deployed preview.
+- All acceptance criteria AC-1 to AC-10 in section 15 pass on the offline bundle.
 - Every rule ID in section 8 has at least one passing and one failing unit test.
 - `README.md` explains setup, environment variables, local run with the in-memory store, tests and deployment.
 - `DECISIONS.md` lists every choice made where this spec was silent.
 
 ## Appendix A: The broken sample email
 
-The "load broken sample" button and the end-to-end test both use `fixtures/broken-sample.html`: one realistic SFMC marketing email that contains every Phase 1 defect below. Use synthetic brand and person names and `example.com` domains. Link behaviors that need a live server (redirects, bot protection, 404) are served by a local test server in tests, and by stable public test URLs in the demo.
+The "load broken sample" button and the end-to-end test both use `fixtures/broken-sample.html`: one realistic SFMC marketing email that contains every Phase 1 defect below. Use synthetic brand and person names and `example.com` domains. Link behaviors that need a live server (redirects, bot protection, 404) are served by a local test server in tests, and by recorded link results (`fixtures/emails/broken-sample.links.json`) in the demo.
 
 **Expected overall result:** NO-GO. Top blockers, in rank order: the primary CTA link failing the `www` rule, the unfilled first-name token in the greeting, then the remaining blockers by occurrence count.
 
@@ -833,7 +859,7 @@ The "load broken sample" button and the end-to-end test both use `fixtures/broke
 | 4 | A link to a path that returns 404 on a `www` host | LINK-009 | Blocker |
 | 5 | A link that redirects through three hops and ends on a different domain | LINK-010 | Warning |
 | 6 | A link whose host blocks bots or times out | LINK-012 | Info, "unverified", not a blocker |
-| 7 | A link containing a token, such as a product ID in the query string | Token resolver | Checked with an LLM-generated value, at most a warning; "unverified" when the LLM is off |
+| 7 | A link containing a token, such as a product ID in the query string | Token resolver | Resolved with a brand sample value, at most a warning; "unverified" when no sample exists |
 | 8 | Anchor text showing one domain while the href goes to another | LINK-008 | Warning |
 | 9 | A URL-shortener link | LINK-007 | Warning |
 | 10 | A link with a trailing space inside the href | LINK-006 | Warning with a one-click fix |
@@ -846,10 +872,10 @@ The "load broken sample" button and the end-to-end test both use `fixtures/broke
 | 17 | Subject of about 78 characters containing "!!!" | SUBJ-002, SUBJ-003 | Blocker, warning |
 | 18 | Preheader that repeats the subject | PRE-001 | Warning |
 | 19 | Footer containing "Lorem ipsum" | TXT-001 | Warning |
-| 20 | Subject promises 30% off; body and CTA say 20% off | LLM-CONSIST | LLM warning with confidence |
-| 21 | A sentence that breaks when the first name is blank, such as "Hi , your order is ready" | LLM-BLANK | LLM warning |
-| 22 | A deadline date in the past, or a weekday that does not match its date | LLM-CONSIST | LLM warning |
-| 23 | A CTA promising a discount whose landing page is about something else | LLM-LANDING | LLM warning |
+| 20 | Subject promises 30% off; body and CTA say 20% off | LLM-CONSIST | Deferred: needs a model |
+| 21 | A sentence that breaks when the first name is blank, such as "Hi , your order is ready" | LLM-BLANK | Deferred: needs a model |
+| 22 | A deadline date in the past, or a weekday that does not match its date | LLM-CONSIST | Deferred: needs a model |
+| 23 | A CTA promising a discount whose landing page is about something else | LLM-LANDING | Deferred: needs a model |
 | 24 | A `mailto:` link and `%%view_email_url%%` | Exempt links | Listed in the collapsed Review list, no severity |
 | 25 | Existing AMPscript block, inline AMPscript and an `<!--[if mso]>` block, left untouched | Protected regions | Byte-identical after every fix is applied |
 
@@ -879,11 +905,9 @@ Every value is configurable. *Decided* values come from the owner; *Proposed* va
 | Image-only email | Info when visible text is under 20 words | Proposed |
 | Spam heuristics | Info only until tuned on the corpus; never a blocker | Proposed |
 | Blockers shown first | Top 5 by blast radius; the rest behind an expander | Proposed |
-| LLM confidence floor | High and medium shown; low behind "show more" | Proposed |
-| LLM per-call timeout | 20 seconds; one retry; 429 backoff starting at 2 seconds | Proposed |
-| LLM rate | At most 20 requests per minute; about 5 calls per analysis | Decided by provider limits |
-| Redis time-to-live | 1 hour for analyses, events and link cache | Proposed |
-| Verdict target | Under about 5 seconds with 50+ links, LLM off | Decided |
+| LLM confidence floor | Only if a local model is ever added: high and medium shown; low behind "show more" | Proposed |
+| Session store time-to-live | 1 hour for analyses, events and link cache (memory or local file) | Proposed |
+| Verdict target | Under about 5 seconds with 50+ links (recorded or live link results) | Decided |
 | First static findings | Within 500 ms | Proposed |
 
 ## Appendix C: SFMC and link reference data
@@ -945,7 +969,7 @@ Flag LINK-011 when a page returns 200 and its title or main heading matches "not
 - Repeated punctuation: two or more consecutive `!` or `?`.
 - Leftover text patterns: `lorem ipsum`, `[Insert ...]`, `[Name]`, `TODO`, `TBD`, `XXX`.
 
-## Appendix D: Configuration and LLM contracts
+## Appendix D: Configuration and LLM contracts (reference)
 
 Illustrative shapes; the builder owns the final schemas but must keep every field's meaning.
 
@@ -968,26 +992,32 @@ Illustrative shapes; the builder owns the final schemas but must keep every fiel
 }
 ```
 
-### Pinned LLM models: `config/models.json`
+### Provider config: `config/models.json`
 
-The owner fills `id` and the policy fields after checking each model's provider policy on OpenRouter (section 19). The engine refuses to start the LLM layer with an empty or unrecorded list. The file's activeProvider is one of stub, openrouter or anthropic, and starts as stub. For the Anthropic API, set activeProvider to anthropic, list the model IDs (for example claude-haiku-5-5, which suits cheap, structured checks), record the account's retention terms in the policy fields, and omit the OpenRouter routing block.
+The product has no LLM provider (ADR-006). The file exists so a provider seam and its guard are testable: `activeProvider` is `stub` and `allowedProviders` is `["stub"]`. The configuration schema rejects `openrouter`, `anthropic` and any `local` provider whose `baseUrl` host is not loopback or a private network address, and it refuses to load a model entry that is not marked as running locally.
 
 ```json
 {
   "activeProvider": "stub",
-  "openrouterRouting": { "data_collection": "deny", "zdr": "when available" },
-  "models": [
-    {
-      "id": "<owner confirms, a :free model id>",
-      "vision": false,
-      "contextTokens": 0,
-      "policy": { "trainsOnPrompts": false, "retention": "<recorded from OpenRouter>", "checkedOn": "<date>" }
-    }
-  ]
+  "allowedProviders": ["stub"],
+  "models": []
 }
 ```
 
-The order of `models` is the fallback order. A model whose `policy.trainsOnPrompts` is true or unrecorded is never used.
+### App config: `config/app.json`
+
+The offline switches. Defaults are the shipped configuration.
+
+```json
+{
+  "linkCheck": { "mode": "off", "acknowledgeEgress": false },
+  "storage": { "mode": "memory", "ttlSeconds": 3600 }
+}
+```
+
+`linkCheck.mode` is `off`, `recorded` or `live`; `live` is accepted only together with `acknowledgeEgress: true`. `storage.mode` is `memory` or `file` (a data directory is then required).
+
+> The LLM response contract and rule IDs below are reference material for a possible later, locally hosted model. Phase 1 builds none of them.
 
 ### LLM response contract
 
@@ -1052,7 +1082,8 @@ The engine finds `spanText` in the original HTML and computes the offsets itself
 | Apex domain | A hostname with no subdomain, such as `brand.com` |
 | Unverified | A link the system could not check (bot protection, timeout, or an unresolvable token); never a blocker |
 | Blast radius | How much of the email a problem affects; used to rank blockers |
-| Extract | The structured pieces of the email (links, text blocks, alt text) sent to the LLM instead of raw HTML |
-| ZDR | Zero data retention: an OpenRouter endpoint policy under which prompts are not stored after processing |
+| Extract | The structured pieces of the email (links, text blocks, alt text) sent to a model (if one is ever added) instead of raw HTML |
+| Offline mode | The product makes no outbound network connection: no cloud service, no online model, no telemetry. Link checking is off by default and live checking is an explicit opt-in |
+| Link-check mode | `off` (no requests), `recorded` (results read from a file) or `live` (real requests, opt-in) |
 | SFMC | Salesforce Marketing Cloud |
 | SSE | Server-Sent Events, the one-way stream used for progress and findings |
