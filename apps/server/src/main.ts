@@ -9,7 +9,7 @@ import {
 import { createLinkChecker } from "@yuniro/engine/network";
 import { createApp, type App } from "./http.js";
 import { createAnalysisService, type AnalysisService } from "./service.js";
-import { loadStaticFiles } from "./static.js";
+import { createLiveStaticFiles, loadStaticFiles } from "./static.js";
 import { createFileStorage } from "./storage/file.js";
 import { createMemoryStorage } from "./storage/memory.js";
 import type { Storage } from "./storage/types.js";
@@ -19,6 +19,8 @@ export interface StartOptions {
   root: string;
   /** The settings file, relative to `root` (default `config/app.json`; the demo uses another). */
   appConfig?: string;
+  /** Re-read the web build on every request (for working on the screens). */
+  liveWeb?: boolean;
   /** The built web app (default `dist/web` under `root`). */
   webDir?: string;
   /** Settings to override after the file is read (tests use `{ server: { port: 0 } }`). */
@@ -102,7 +104,10 @@ export async function startServer(options: StartOptions): Promise<Running> {
       : createMemoryStorage({ ttlMs });
 
   const service = createAnalysisService({ storage, checker, brand: brandParsed.data, log });
-  const staticFiles = await loadStaticFiles(options.webDir ?? join(options.root, "dist", "web"));
+  const webDir = options.webDir ?? join(options.root, "dist", "web");
+  const staticFiles = options.liveWeb
+    ? createLiveStaticFiles(webDir)
+    : await loadStaticFiles(webDir);
   const app = createApp({
     service,
     host: config.server.host,

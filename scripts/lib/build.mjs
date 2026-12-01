@@ -21,6 +21,8 @@ export async function buildWeb(out) {
   await build({
     input: "apps/web/src/main.tsx",
     platform: "browser",
+    // Preact's JSX runtime is set here; tsconfig.json says the same for the editor and type checks
+    tsconfig: false,
     transform: { jsx: { runtime: "automatic", importSource: "preact" } },
     output: { file: `${out}/app.js`, format: "esm", minify: true },
     logLevel: "warn",

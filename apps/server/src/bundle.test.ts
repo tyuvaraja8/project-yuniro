@@ -437,3 +437,19 @@ describe("the bundle's start scripts and readme", () => {
     expect(readme).toMatch(/catches (accidental )?corruption|does not prove who made/i);
   });
 });
+
+describe("--live-web (used while working on the screens)", () => {
+  it("is accepted, serves the page, and picks up an edited file without a restart", async () => {
+    const s = await start(["--live-web"]);
+    const indexPath = join(dir, "web", "index.html");
+    const original = readFileSync(indexPath, "utf8");
+    try {
+      expect((await fetch(s.base + "/")).status).toBe(200);
+      writeFileSync(indexPath, original.replace("<title>", "<title>EDITED "));
+      expect(await (await fetch(s.base + "/")).text()).toContain("EDITED ");
+    } finally {
+      writeFileSync(indexPath, original);
+      await stop(s);
+    }
+  }, 60000);
+});
