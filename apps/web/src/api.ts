@@ -35,6 +35,15 @@ export interface BrandInfo {
   isDefault: boolean;
 }
 
+/** A shipped synthetic sample, offered only when the server runs in AI demo mode. */
+export interface DemoSample {
+  id: string;
+  title: string;
+  html: string;
+  subject?: string;
+  preheader?: string;
+}
+
 export interface CreateInput {
   html: string;
   brand?: string;
@@ -94,6 +103,7 @@ export interface Api {
   dismiss(id: string, patchId: string): Promise<Patch>;
   health(): Promise<Health>;
   brands(): Promise<BrandInfo[]>;
+  demoSamples(): Promise<DemoSample[]>;
   sample(): Promise<Sample>;
   stream: OpenStream;
   streamUrl(id: string): string;
@@ -140,6 +150,7 @@ export function createApi(env: ApiEnv): Api {
       call(`/api/analyses/${id}/patches/${enc(patchId)}/dismiss`, { method: "POST" }),
     health: () => call("/api/health"),
     brands: () => call("/api/brands"),
+    demoSamples: () => call("/api/demo-samples"),
     sample: () => call("/sample.json"),
     stream: env.stream,
     streamUrl: (id) => `/api/analyses/${id}/events`,
@@ -150,7 +161,7 @@ export function createApi(env: ApiEnv): Api {
 /** The browser's own event stream, wrapped in the OpenStream shape. */
 export const browserStream: OpenStream = (url, onMessage, onError) => {
   const source = new EventSource(url);
-  for (const type of ["stage", "findings", "link", "verdict", "complete"]) {
+  for (const type of ["stage", "findings", "explanations", "link", "verdict", "complete"]) {
     source.addEventListener(type, (e) => {
       const m = e as MessageEvent<string>;
       let data: unknown = null;

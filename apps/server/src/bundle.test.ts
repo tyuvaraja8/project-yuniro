@@ -162,9 +162,14 @@ describe("the bundle is self-contained", () => {
       expect(remote, f).toEqual([]);
     }
     const server = readFileSync(join(dir, "server.mjs"), "utf8");
-    expect(server).not.toMatch(
-      /openrouter\.ai|api\.anthropic\.com|api\.openai\.com|huggingface\.co/i,
-    );
+    // ADR-006 (amended 2026-12-02): the one allowed hosted endpoint is the demo-only OpenRouter host,
+    // named once in the provider guard. Every other hosted model stays out of the bundle, and the
+    // bundle ships neither the demo config nor the demo samples, so demo mode cannot be switched on.
+    expect(server).not.toMatch(/api\.anthropic\.com|api\.openai\.com|huggingface\.co/i);
+    expect(server).not.toMatch(/openrouter\.ai\/api\/v1\/chat/i); // no hard-wired call target
+    expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);
+    expect(existsSync(join(dir, "fixtures", "demo"))).toBe(false);
+    expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);
     expect(existsSync(join(dir, "web", "sample.json"))).toBe(true);
   });
 });

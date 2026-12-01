@@ -130,6 +130,7 @@ export function makeAnalysis(over: Partial<Analysis> = {}): Analysis {
     verdict: { result: "go", openBlockers: [], byCategory: {} },
     ranking: [],
     summary: { headline: "", points: [], notes: [] },
+    explanations: [],
     appliedOrder: [],
     currentHtml: "<p>Hello</p>",
     ...over,

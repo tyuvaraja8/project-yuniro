@@ -26,7 +26,12 @@ Setup: `npm run demo` (or `start-demo.cmd` in the bundle), then open `http://127
    the banner flips to GO. "A person decided, and the report says so."
 9. **Export (30 s).** Press Export report: the verdict, summary, notes and applied changes in one
    self-contained page with no scripts and no remote assets.
-10. **Offline (30 s).** Open `/raw`: the same JSON the screens read. Finish with the offline claims:
+10. **AI demo (optional, 3 min; start with `npm run demo:ai`).** Press Load Spring Sale, then Analyze.
+    The advisory stage runs a real model. Show the AI-suggested findings (a badge, warning at most)
+    and "What the AMPscript does": plain-English readings of the discount logic. Then edit one word
+    of the sample and analyze again: the stage reads "skipped". Say: "only these synthetic samples
+    can ever reach a hosted model; real email never does, and the model never decides GO or NO-GO."
+11. **Offline (30 s).** Open `/raw`: the same JSON the screens read. Finish with the offline claims:
     no model, no cloud, no telemetry; link checking is off unless the owner turns it on twice.
 
 Questions to expect: "Can it use an AI model?" (Not in Phase 1: any hosted model keeps prompts, which

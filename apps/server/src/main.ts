@@ -8,7 +8,9 @@ import {
   ModelsConfigSchema,
   type AppConfig,
 } from "@yuniro/engine";
-import { createLinkChecker } from "@yuniro/engine/network";
+import { createDemoGate, type AdvisoryProvider } from "@yuniro/engine";
+import { createHostedDemoProvider, createLinkChecker } from "@yuniro/engine/network";
+import { loadDemoSamples } from "./demo.js";
 import { createApp, type App } from "./http.js";
 import { createAnalysisService, type AnalysisService } from "./service.js";
 import { createLiveStaticFiles, loadStaticFiles } from "./static.js";
@@ -21,6 +23,12 @@ export interface StartOptions {
   root: string;
   /** The settings file, relative to `root` (default `config/app.json`; the demo uses another). */
   appConfig?: string;
+  /** The provider settings file, relative to `root` (default `config/models.json`; the demo uses `config/models.demo.json`). */
+  modelsConfig?: string;
+  /** Where the synthetic demo samples live (default `fixtures/demo`). Only used in demo mode. */
+  demoSamplesDir?: string;
+  /** Environment to read the demo key from (tests pass their own; default is the process). */
+  env?: Record<string, string | undefined>;
   /** Re-read the web build on every request (for working on the screens). */
   liveWeb?: boolean;
   /** The built web app (default `dist/web` under `root`). */
@@ -77,11 +85,38 @@ export async function startServer(options: StartOptions): Promise<Running> {
     server: { ...appParsed.data.server, ...(options.overrides?.server ?? {}) },
   };
 
-  // the provider guard: refuses any hosted model before anything starts
+  // the provider guard: refuses any provider that is not stub, local or the demo-only hosted one
+  const modelsFile = options.modelsConfig ?? "config/models.json";
   const modelsParsed = ModelsConfigSchema.safeParse(
-    await readJson(join(configDir, "models.json"), "config/models.json"),
+    await readJson(resolvePath(modelsFile), modelsFile),
   );
-  if (!modelsParsed.success) throw explain("config/models.json", modelsParsed.error);
+  if (!modelsParsed.success) throw explain(modelsFile, modelsParsed.error);
+  const models = modelsParsed.data;
+
+  // Demo mode (ADR-006, amended): a hosted model that may be sent ONLY the shipped synthetic samples.
+  let advisory: AdvisoryProvider | undefined;
+  let advisoryTimeoutMs: number | undefined;
+  let demoSamples: Awaited<ReturnType<typeof loadDemoSamples>> = [];
+  if (models.activeProvider === "hosted-demo" && models.hostedDemo) {
+    const key = (options.env ?? process.env).OPENROUTER_API_KEY;
+    if (key === undefined || key.trim() === "") {
+      throw new Error(
+        "Demo mode needs the OPENROUTER_API_KEY environment variable (a free OpenRouter key). It is read from the environment only and is never stored.",
+      );
+    }
+    demoSamples = await loadDemoSamples(
+      resolvePath(options.demoSamplesDir ?? join("fixtures", "demo")),
+    );
+    if (demoSamples.length === 0) {
+      throw new Error("Demo mode needs at least one synthetic sample in the demo samples folder.");
+    }
+    advisory = createHostedDemoProvider({
+      config: models.hostedDemo,
+      apiKey: key.trim(),
+      gate: createDemoGate(demoSamples),
+    });
+    advisoryTimeoutMs = models.hostedDemo.timeoutMs;
+  }
 
   // every brand file in config/brands is a selectable ruleset; its id is the file name
   const brands = new Map<string, BrandConfig>();
@@ -132,6 +167,9 @@ export async function startServer(options: StartOptions): Promise<Running> {
     checker,
     brands: Object.fromEntries(brands),
     defaultBrand: config.brand,
+    ...(advisory ? { advisory } : {}),
+    ...(advisoryTimeoutMs !== undefined ? { advisoryTimeoutMs } : {}),
+    demoSamples,
     log,
   });
   const webDir = options.webDir ?? join(options.root, "dist", "web");
@@ -157,11 +195,18 @@ export async function startServer(options: StartOptions): Promise<Running> {
         "server.host is not a loopback address: other machines on the network can reach this server.",
     });
   }
+  if (advisory) {
+    log({
+      event: "warning",
+      message: `Demo mode is ON: the ${demoSamples.length} shipped synthetic sample(s), and nothing else, may be sent to a hosted model (${models.hostedDemo?.model}). Pasted or edited email is never sent.`,
+    });
+  }
   log({
     event: "started",
     port,
     linkCheckMode: checker.mode,
     storageMode: storage.mode,
+    llm: advisory ? "hosted-demo" : "off",
   });
   return {
     app,

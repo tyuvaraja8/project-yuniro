@@ -11,6 +11,7 @@ const roots: HTMLElement[] = [];
 
 afterEach(() => {
   brandList = [{ id: "example-brand", isDefault: true }];
+  demoList = [];
   for (const r of roots.splice(0)) {
     render(null, r);
     r.remove();
@@ -27,6 +28,13 @@ interface Fake {
   set(analysis: Analysis, patches?: PatchView[]): void;
 }
 
+let demoList: Array<{
+  id: string;
+  title: string;
+  html: string;
+  subject?: string;
+  preheader?: string;
+}> = [];
 let brandList: Array<{ id: string; isDefault: boolean }> = [
   { id: "example-brand", isDefault: true },
 ];
@@ -74,6 +82,7 @@ function fake(
     },
     health: async () => health,
     brands: async () => brandList,
+    demoSamples: async () => demoList,
     sample: async () => ({ html: "<p>sample</p>", subject: "Sub", preheader: "Pre" }),
     stream: (_url, onMessage, onError) => {
       handler = onMessage;
@@ -683,5 +692,99 @@ describe("the brand picker", () => {
     const root = mount(fake(analysis).api);
     await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
     expect(text(root)).toContain("Brand ruleset: example-strict");
+  });
+});
+
+describe("the AI demo", () => {
+  const sample = {
+    id: "spring-sale",
+    title: "Spring Sale",
+    html: "<p>Spring</p>%%[ SET @a = 1 ]%%",
+    subject: "Spring subject",
+    preheader: "Spring preheader",
+  };
+  const explained = (over: Partial<Analysis> = {}) =>
+    makeAnalysis({
+      currentHtml: sample.html,
+      explanations: [
+        {
+          id: "e1",
+          source: "llm",
+          span: { start: 13, end: 31 },
+          text: "Sets a number to one.",
+        },
+      ],
+      ...over,
+    });
+
+  it("shows no demo controls when the server is not in demo mode", async () => {
+    const root = mount(fake(makeAnalysis()).api, "");
+    await flush(60);
+    expect(root.querySelector(".demo-samples")).toBeNull();
+    expect(text(root)).not.toMatch(/AI demo/i);
+  });
+
+  it("offers each shipped sample, and loading one fills the whole form exactly", async () => {
+    demoList = [sample];
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    const button = await waitFor(
+      () => root.querySelector("[data-demo-sample='spring-sale']") as HTMLButtonElement | null,
+      "the demo sample button",
+    );
+    expect(button.textContent).toContain("Spring Sale");
+    expect(text(root)).toMatch(/AI demo/i);
+    button.click();
+    await flush();
+    expect((root.querySelector("#html") as HTMLTextAreaElement).value).toBe(sample.html);
+    expect((root.querySelector("#subject") as HTMLInputElement).value).toBe(sample.subject);
+    expect((root.querySelector("#preheader") as HTMLInputElement).value).toBe(sample.preheader);
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({
+      html: sample.html,
+      subject: sample.subject,
+      preheader: sample.preheader,
+    });
+  });
+
+  it("shows the AMPscript explanations with the code they explain, labeled AI-suggested", async () => {
+    const root = mount(fake(explained()).api);
+    const section = await waitFor(() => root.querySelector(".explanations"), "explanations");
+    expect(section.textContent).toContain("%%[ SET @a = 1 ]%%");
+    expect(section.textContent).toContain("Sets a number to one.");
+    expect(section.textContent).toMatch(/AI-suggested/);
+    expect(section.textContent).toMatch(/do(es)? not (change|affect) the verdict/i);
+  });
+
+  it("shows no explanations section when there are none", async () => {
+    const root = mount(fake(makeAnalysis()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.querySelector(".explanations")).toBeNull();
+  });
+
+  it("drops an explanation whose span no longer matches the email text", async () => {
+    const root = mount(
+      fake(explained({ currentHtml: "<p>edited, so the old positions are wrong</p>" })).api,
+    );
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.querySelector(".explanations")).toBeNull();
+  });
+
+  it("renders the explanation text as plain text, never as markup", async () => {
+    const a = explained({
+      explanations: [
+        {
+          id: "e2",
+          source: "llm",
+          span: { start: 13, end: 31 },
+          text: "<img src=x onerror=alert(1)>",
+        },
+      ],
+    });
+    const root = mount(fake(a).api);
+    const section = await waitFor(() => root.querySelector(".explanations"), "explanations");
+    expect(section.querySelector("img")).toBeNull();
+    expect(section.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 });

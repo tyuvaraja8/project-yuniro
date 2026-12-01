@@ -194,6 +194,15 @@ export const SummarySchema = z.object({
 });
 export type Summary = z.infer<typeof SummarySchema>;
 
+/** A plain-English explanation of one AMPscript block or call, written by a model (advisory only). */
+export const ExplanationSchema = z.object({
+  id: z.string().min(1),
+  span: SpanSchema,
+  text: z.string().min(1).max(600),
+  source: z.literal("llm"),
+});
+export type Explanation = z.infer<typeof ExplanationSchema>;
+
 /** One open blocker's place in the ranked list, with the reason in plain English. */
 export const RankingEntrySchema = z.object({
   findingId: z.string().min(1),
@@ -216,6 +225,8 @@ export const AnalysisSchema = z.object({
   ranking: z.array(RankingEntrySchema).default([]),
   /** Plain-English summary built from the deterministic findings. */
   summary: SummarySchema.default({ headline: "", points: [], notes: [] }),
+  /** AI explanations of AMPscript (demo mode only; empty otherwise). They never affect the verdict. */
+  explanations: z.array(ExplanationSchema).default([]),
   /** Ids of applied patches, in the order they were applied. */
   appliedOrder: z.array(z.string()).default([]),
   currentHtml: z.string(),
@@ -256,6 +267,10 @@ export const StreamEventSchema = z.discriminatedUnion("type", [
     data: StageStateSchema.extend({ name: StageNameSchema }),
   }),
   z.object({ type: z.literal("findings"), data: z.object({ findings: z.array(FindingSchema) }) }),
+  z.object({
+    type: z.literal("explanations"),
+    data: z.object({ explanations: z.array(ExplanationSchema) }),
+  }),
   z.object({ type: z.literal("link"), data: LinkResultSchema }),
   z.object({ type: z.literal("verdict"), data: VerdictSchema }),
   z.object({ type: z.literal("complete"), data: z.object({ elapsedMs: z.number() }) }),

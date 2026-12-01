@@ -1,5 +1,6 @@
 import type {
   AnalysisInput,
+  Explanation,
   Finding,
   LinkResult,
   Override,
@@ -28,6 +29,8 @@ export interface Session {
   findings: Finding[];
   verdict: Verdict | null;
   ranking: RankingEntry[];
+  /** AI explanations of AMPscript (demo mode only). */
+  explanations?: Explanation[];
   /** Findings from the advisory stage (source llm); empty while no model is configured. */
   advisory?: Finding[];
   complete: boolean;

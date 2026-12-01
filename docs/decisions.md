@@ -30,7 +30,7 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 
 ## Decided 2026-12-02: hosted-model demo mode (owner, ADR-006 amended)
 - The owner approved showing real LLM inference in the demo, using scaffolded HTML and AMPscript with no sensitive data. This narrowly reverses "no hosted model, ever".
-- Guards (all in code): only the exact content of the shipped synthetic samples (hash allowlist from `fixtures/demo/`) can be sent; the demo config is separate from the shipped one and needs `acknowledgeEgress: true`; the key is the `OPENROUTER_API_KEY` environment variable only; one `fetch` in `src/network/`, no SDK; model output stays advisory (warning cap, span-verified, schema-validated, never touches the verdict).
+- Guards (all in code): only the exact content of the shipped synthetic samples (exact-content allowlist from `fixtures/demo/`) can be sent; the demo config is separate from the shipped one and needs `acknowledgeEgress: true`; the key is the `OPENROUTER_API_KEY` environment variable only; one `fetch` in `src/network/`, no SDK; model output stays advisory (warning cap, span-verified, schema-validated, never touches the verdict).
 - Accepted risk: free endpoints may retain and train on prompts. Acceptable only because non-synthetic content cannot reach them.
 - Unchanged: the shipped build is offline (`stub`), Q2 deterministic heuristics are Phase 3, and a local model remains the route for real email.
 - Alternative rejected: a marker comment in the HTML to mark content "synthetic" (anyone can add it to real email).
@@ -224,3 +224,9 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Tokenized sample values per brand: none exist yet. The builder invents synthetic ones (fake data only) in the example brand's `tokenSampleValues`. _(My call, from owner permission.)_
 - UTM parameters and campaign pattern: no fixed set or pattern. The builder invents defaults: `utm_source`, `utm_medium`, `utm_campaign` required, campaign pattern `^[a-z0-9_]+$` (already in `config/brands/example-brand.json`). _(My call, from owner permission.)_
 - **Decided:** an apex link that lands on a live page is only a Review warning (LINK-002) for the SFMC use case. (Moved from the open list.)
+
+## My call, Phase 2 hosted demo (review fixes, 2026-12-02; confirm or overrule)
+- **The samples folder is owner-controlled.** The gate trusts whatever `.html` files sit in `fixtures/demo/`: anything you put there becomes sendable to the hosted model and is offered on the Analyze page. I chose this over a pinned hash manifest because you said you would scaffold your own demo files; the cost is that dropping a real email in that folder would send it. Keep only synthetic files there. The offline bundle does not ship the folder.
+- **The demo address is OpenRouter over https (no port) or literal loopback.** Private-looking names (`.internal`, `.local`, 10.x, 169.254.x) are refused, because the key travels in a header and such a name could resolve publicly.
+- **An explanation span covers exactly one AMPscript block or call** (one opener, one closer), and the "explanations" event is sent under the same lock that saves them, so a fix cannot leave a stale one on screen.
+- **The AI stage reads "done" when either the review or the explainer ran.** A review that failed while the explainer worked still shows "done"; the server log carries both reasons.

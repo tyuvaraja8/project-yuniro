@@ -6,6 +6,7 @@ import type { LinkChecker } from "./types.js";
 export * from "./cache.js";
 export * from "./classify.js";
 export * from "./fetch.js";
+export * from "./hosted.js";
 export * from "./landing.js";
 export * from "./limiter.js";
 export * from "./live.js";

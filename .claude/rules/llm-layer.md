@@ -6,7 +6,7 @@ paths:
 # LLM layer rules (ADR-006, amended 2026-12-02)
 
 - **Offline is the default and the shipped state.** `config/models.json` is `stub`. No model is called unless someone passes the demo config on purpose.
-- **Hosted models are demo-only.** The `hosted-demo` provider (free OpenRouter models) may send only the exact content of the shipped synthetic samples. The gate is a content-hash allowlist built from `fixtures/demo/`, checked in code before any request is built. Pasted or other content is refused and the stage reads "skipped". Free endpoints may keep and train on prompts; that is acceptable only because nothing but synthetic content can reach them.
+- **Hosted models are demo-only.** The `hosted-demo` provider (free OpenRouter models) may send only the exact content of the shipped synthetic samples. The gate is an exact-content allowlist built from `fixtures/demo/`, checked in code before any request is built. Pasted or other content is refused and the stage reads "skipped". Free endpoints may keep and train on prompts; that is acceptable only because nothing but synthetic content can reach them.
 - The key comes from the `OPENROUTER_API_KEY` environment variable only. Never write it to a file, a log, an error message, the report or the export. Never print it in chat.
 - The hosted client is one `fetch` call inside `src/network/`. No SDK. The `llm/` module imports no network module (the architecture test enforces this); a provider is injected.
 - Demo mode needs `acknowledgeEgress: true`, like live link checking. Never enable it in the shipped config or in a test that is not against a local fake server.

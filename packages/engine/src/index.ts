@@ -8,6 +8,7 @@ export * from "./config/brand.js";
 export * from "./config/app.js";
 export * from "./llm/config.js";
 export * from "./llm/advisory.js";
+export * from "./llm/demo.js";
 export { allChecks, RULE_CATALOG, RULE_IDS } from "./checks/index.js";
 export type { Check, CheckContext, Proposal } from "./checks/index.js";
 export { sfmcProfile } from "./profiles/sfmc.js";

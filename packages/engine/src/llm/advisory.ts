@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { stableId } from "../checks/helpers.js";
-import type { Finding } from "../schema/index.js";
+import type { Explanation, Finding } from "../schema/index.js";
+import { NotDemoSampleError } from "./demo.js";
 
 /**
  * The advisory seam (SPEC section 10, ADR-006). Phase 1 ships with no model, so the stage reads
@@ -18,12 +19,15 @@ export interface AdvisoryRequest {
 }
 
 export interface AdvisoryProvider {
-  readonly name: "stub" | "local";
+  readonly name: "stub" | "local" | "hosted-demo";
   /** Resolve with the model's raw answer (a list of findings); the caller validates it. */
   review(request: AdvisoryRequest, options: { signal: AbortSignal }): Promise<unknown>;
+  /** Optional: raw plain-English explanations of AMPscript spans; the caller validates them. */
+  explain?(request: AdvisoryRequest, options: { signal: AbortSignal }): Promise<unknown>;
 }
 
-export type AdvisoryReason = "no-provider" | "failed" | "timeout" | "invalid-response";
+export type AdvisoryReason =
+  "no-provider" | "failed" | "timeout" | "invalid-response" | "not-demo-sample";
 
 export interface AdvisoryResult {
   state: "done" | "skipped";
@@ -45,6 +49,11 @@ const RawFindingSchema = z.object({
   message: z.string().min(1),
   span: z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }),
   confidence: z.enum(["high", "medium", "low"]),
+});
+
+const RawExplanationSchema = z.object({
+  span: z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }),
+  text: z.string().trim().min(1),
 });
 
 /** A provider that returns recorded responses; used by tests and as the default seam. */
@@ -77,7 +86,21 @@ export async function runAdvisory(
   options: AdvisoryOptions,
 ): Promise<AdvisoryResult> {
   if (!provider) return skipped("no-provider");
+  const called = await callWithDeadline((signal) => provider.review(request, { signal }), options);
+  if (called.failure) return skipped(called.failure);
+  try {
+    return validate(called.raw, request);
+  } catch {
+    return skipped("invalid-response"); // a hostile answer (throwing getters, proxies) is just a bad answer
+  }
+}
 
+type Called = { raw: unknown; failure?: undefined } | { failure: AdvisoryReason };
+
+async function callWithDeadline(
+  call: (signal: AbortSignal) => Promise<unknown>,
+  options: AdvisoryOptions,
+): Promise<Called> {
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,24 +111,107 @@ export async function runAdvisory(
       reject(new Error("timeout"));
     }, options.timeoutMs);
   });
-
-  let raw: unknown;
   try {
-    raw = await Promise.race([
-      Promise.resolve().then(() => provider.review(request, { signal: controller.signal })),
+    const raw = await Promise.race([
+      Promise.resolve().then(() => call(controller.signal)),
       deadline,
     ]);
-  } catch {
-    return skipped(timedOut ? "timeout" : "failed");
+    return { raw };
+  } catch (err) {
+    if (timedOut) return { failure: "timeout" };
+    return { failure: err instanceof NotDemoSampleError ? "not-demo-sample" : "failed" };
   } finally {
     clearTimeout(timer);
   }
+}
 
+export interface ExplainerResult {
+  state: "done" | "skipped";
+  explanations: Explanation[];
+  dropped: number;
+  reason?: AdvisoryReason;
+}
+
+const MAX_EXPLANATIONS = 12;
+const MAX_EXPLANATION_TEXT = 600;
+
+const skippedExplain = (reason: AdvisoryReason, dropped = 0): ExplainerResult => ({
+  state: "skipped",
+  explanations: [],
+  dropped,
+  reason,
+});
+
+/** An AMPscript span is exactly ONE `%%[ ... ]%%` block or ONE `%%= ... =%%` call, nothing else. */
+function isAmpscriptSpan(text: string): boolean {
+  if (text.length < 6) return false;
+  const one = (open: string, close: string): boolean =>
+    text.startsWith(open) &&
+    text.endsWith(close) &&
+    text.indexOf(close, open.length) === text.length - close.length && // no earlier closer
+    text.indexOf(open, open.length) < 0; // no second opener
+  return one("%%[", "]%%") || one("%%=", "=%%");
+}
+
+/**
+ * Ask for plain-English explanations of AMPscript and keep only the ones that point at a real
+ * AMPscript block or call in the text. Like the review, this never throws and never carries a
+ * provider's error text; a bad answer just makes the stage "skipped".
+ */
+export async function runExplainer(
+  provider: AdvisoryProvider | undefined,
+  request: AdvisoryRequest,
+  options: AdvisoryOptions,
+): Promise<ExplainerResult> {
+  if (!provider || !provider.explain) return skippedExplain("no-provider");
+  const explain = provider.explain.bind(provider);
+  const called = await callWithDeadline((signal) => explain(request, { signal }), options);
+  if (called.failure) return skippedExplain(called.failure);
   try {
-    return validate(raw, request);
+    return validateExplanations(called.raw, request);
   } catch {
-    return skipped("invalid-response"); // a hostile answer (throwing getters, proxies) is just a bad answer
+    return skippedExplain("invalid-response");
   }
+}
+
+function validateExplanations(raw: unknown, request: AdvisoryRequest): ExplainerResult {
+  if (!Array.isArray(raw)) return skippedExplain("invalid-response");
+  const explanations: Explanation[] = [];
+  let dropped = 0;
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const parsed = RawExplanationSchema.safeParse(item);
+    if (!parsed.success) {
+      dropped += 1;
+      continue;
+    }
+    const { span } = parsed.data;
+    const text = request.html.slice(span.start, span.end);
+    if (span.end <= span.start || span.end > request.html.length || !isAmpscriptSpan(text)) {
+      dropped += 1;
+      continue;
+    }
+    const key = `${span.start}:${span.end}`;
+    if (seen.has(key) || explanations.length >= MAX_EXPLANATIONS) {
+      dropped += 1;
+      continue;
+    }
+    seen.add(key);
+    const message =
+      parsed.data.text.length > MAX_EXPLANATION_TEXT
+        ? `${parsed.data.text.slice(0, MAX_EXPLANATION_TEXT - 1)}…`
+        : parsed.data.text;
+    explanations.push({
+      id: stableId("LLM-EXPLAIN", span.start, span.end, message),
+      span,
+      text: message,
+      source: "llm",
+    });
+  }
+  if (raw.length > 0 && explanations.length === 0) {
+    return skippedExplain("invalid-response", dropped);
+  }
+  return { state: "done", explanations, dropped };
 }
 
 function validate(raw: unknown, request: AdvisoryRequest): AdvisoryResult {

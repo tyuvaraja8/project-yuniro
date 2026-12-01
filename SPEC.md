@@ -684,7 +684,7 @@ Six decisions shape the system; four are recorded in full below. Deciders for al
 
 **Amendment, 2026-12-02 (owner decision): hosted-model demo mode.** The owner chose to show real LLM inference in the demo, using scaffolded HTML and AMPscript that contain no sensitive data. This reverses the "no hosted model, ever" line, narrowly. The product still ships offline and the shipped `config/models.json` stays `stub`. A separate demo config enables a `hosted-demo` provider (free OpenRouter models) that is bounded by four guards, all enforced in code:
 
-1. **Synthetic content only.** A request is built only if the exact content (HTML, subject and preheader) matches a hash from the shipped demo samples in `fixtures/demo/`. Pasted or edited email is refused and the AI stage reads "skipped". This is stronger than a marker comment, which anyone could add to a real email.
+1. **Synthetic content only.** A request is built only if the exact content (HTML, subject and preheader) exactly matches a shipped demo sample in `fixtures/demo/`. Pasted or edited email is refused and the AI stage reads "skipped". This is stronger than a marker comment, which anyone could add to a real email.
 2. **Deliberate switch.** The demo config file must be passed on purpose, and it needs `acknowledgeEgress: true`. It is never the shipped config.
 3. **No stored key.** The key is read from the `OPENROUTER_API_KEY` environment variable only; it never reaches a file, a log, an error, the report or the export.
 4. **One door.** The only code that may call the hosted endpoint is a single `fetch` in `src/network/`; there is no SDK. Everything the model returns is treated as untrusted data: schema-validated, span-verified, capped at warning, kept away from the verdict.
