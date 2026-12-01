@@ -54,6 +54,21 @@ stream and the UI, with the in-memory store. Until then everything runs as libra
 The test suite includes an egress test that blocks every network primitive while the whole engine
 flow runs.
 
+## Checking links
+
+Link checking is a port (`packages/engine/src/network/`, imported as `@yuniro/engine/network`) with
+three modes set by `linkCheck.mode` in `config/app.json`:
+
+- `off` (the default): no request is made; links are shown as "not verified".
+- `recorded`: results are read from a JSON file (the same shape as `fixtures/emails/*.links.json`).
+- `live`: real HEAD and GET requests, only with `"acknowledgeEgress": true`. It sends URLs (never
+  email content) to the hosts named in the email, refuses private and internal addresses, never
+  sends cookies, and treats anything it cannot be sure about as "unverified", never as a blocker.
+
+The server (M4) does: `linkRequestsFor(input)` to list the URLs, `createLinkChecker(...).check(...)`
+to get results, then `analyze({ ...input, links })`. The live tests run against a scripted local
+server on loopback; no test reaches the internet.
+
 ## Layout
 
 ```text

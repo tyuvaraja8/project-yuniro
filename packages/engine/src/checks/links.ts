@@ -17,6 +17,17 @@ import {
  */
 
 const REDIRECT_LIMIT = 5;
+
+const UNVERIFIED_MESSAGES: Record<string, string> = {
+  "bot-protection":
+    "This site blocks automated checks, so we could not verify the link. It is probably fine; please open it once to be sure.",
+  timeout:
+    "This link did not answer in time, so we could not verify it. It is shown as unverified, not broken.",
+  "no-connection":
+    "We could not reach this site from here (no connection, a network error or a certificate problem), so the link is unverified, not broken.",
+  blocked:
+    "This address was not checked because it is not a normal public web address. It is shown as unverified.",
+};
 const MIN_LOOKALIKE_LENGTH = 7;
 
 const valueSpan = (i: LinkInfo) => ({ start: i.start, end: i.end });
@@ -319,9 +330,7 @@ export const liveResultCheck: Check = {
           propose(
             "LINK-012",
             valueSpan(i),
-            reason === "bot-protection"
-              ? "This site blocks automated checks, so we could not verify the link. It is probably fine; please open it once to be sure."
-              : "This link did not answer in time, so we could not verify it. It is shown as unverified, not broken.",
+            UNVERIFIED_MESSAGES[reason] ?? UNVERIFIED_MESSAGES["timeout"]!,
             { evidence: { reason } },
           ),
         );

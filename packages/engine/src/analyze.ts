@@ -1,4 +1,5 @@
 import { allChecks } from "./checks/index.js";
+import { collectLinkRequests } from "./checks/linkrequests.js";
 import type { CheckContext } from "./checks/types.js";
 import { linkInfos } from "./checks/linkinfo.js";
 import { runChecks, type RunOptions } from "./checks/run.js";
@@ -7,7 +8,15 @@ import { parse, type ParseIssue } from "./parser/parse.js";
 import { createPatchState, currentToOriginal, type PatchState } from "./patch/engine.js";
 import { sfmcProfile } from "./profiles/sfmc.js";
 import type { PlatformProfile } from "./profiles/types.js";
-import type { Finding, LinkResult, Override, Patch, Span, Verdict } from "./schema/index.js";
+import type {
+  Finding,
+  LinkCheckRequest,
+  LinkResult,
+  Override,
+  Patch,
+  Span,
+  Verdict,
+} from "./schema/index.js";
 import { rankBlockers, type RankedBlocker } from "./verdict/rank.js";
 import { applyOverrides, computeVerdict } from "./verdict/verdict.js";
 
@@ -186,4 +195,19 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
     issues: doc.issues,
     currentHtml: checked,
   };
+}
+
+/**
+ * The URLs the link checker should be asked about for this email (pure; makes no request). Feed
+ * the checker's results back into `analyze()` as `links`.
+ */
+export function linkRequestsFor(input: AnalyzeInput): LinkCheckRequest[] {
+  const profile = input.profile ?? sfmcProfile;
+  const ctx: CheckContext = {
+    doc: parse(input.html, profile),
+    profile,
+    brand: input.brand ?? defaultBrand,
+    links: new Map(),
+  };
+  return collectLinkRequests(ctx);
 }

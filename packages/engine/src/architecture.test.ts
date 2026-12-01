@@ -12,8 +12,9 @@ function walk(dir: string): string[] {
   });
 }
 
+// static imports, dynamic import("x") and require("x") are all seen
 const importsOf = (file: string): string[] =>
-  [...readFileSync(file, "utf8").matchAll(/(?:from|import)\s+["']([^"']+)["']/g)].map(
+  [...readFileSync(file, "utf8").matchAll(/(?:from|import|require)\s*\(?\s*["']([^"']+)["']/g)].map(
     (m) => m[1] as string,
   );
 
@@ -51,7 +52,7 @@ describe("offline by construction (ADR-006)", () => {
   const outside = files.filter((f) => !inNetworkModule(f));
 
   const NETWORK_MODULES =
-    /^(node:)?(http|https|http2|net|tls|dns|dgram|child_process|undici|axios|got|node-fetch|ws|socket\.io(-client)?)(\/.*)?$/;
+    /^(node:)?(http|https|http2|net|tls|dns|dgram|child_process|worker_threads|cluster|vm|inspector|undici|axios|got|node-fetch|ws|socket\.io(-client)?)(\/.*)?$/;
   const NETWORK_CALLS =
     /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\bsendBeacon\b/;
 
@@ -73,6 +74,30 @@ describe("offline by construction (ADR-006)", () => {
   it("nothing outside src/network/ imports the network module", () => {
     for (const f of outside) {
       for (const i of importsOf(f)) expect(i, rel(f)).not.toMatch(/(^|\/)network(\/|$)/);
+    }
+  });
+
+  it("the engine's main entry stays pure: it does not re-export the network module", () => {
+    const entry = readFileSync(join(srcDir, "index.ts"), "utf8");
+    expect(entry).not.toMatch(/network/);
+    const pkg = JSON.parse(readFileSync(join(srcDir, "../package.json"), "utf8")) as {
+      exports: Record<string, string>;
+    };
+    expect(pkg.exports["."]).toBe("./src/index.ts");
+    expect(pkg.exports["./network"]).toBe("./src/network/index.ts");
+  });
+
+  it("the network module is the only place with a socket, and it uses only node built-ins plus htmlparser2", () => {
+    const networkFiles = files.filter(inNetworkModule);
+    expect(networkFiles.length).toBeGreaterThan(5);
+    for (const f of networkFiles) {
+      for (const i of importsOf(f)) {
+        if (i.startsWith(".")) continue;
+        expect(
+          i.startsWith("node:") || i === "htmlparser2" || i === "zod",
+          `${rel(f)} imports ${i}`,
+        ).toBe(true);
+      }
     }
   });
 
