@@ -66,7 +66,7 @@ function overlaps(a: { start: number; end: number }, b: { start: number; end: nu
  * A patch may touch a protected region only by targeting that exact region, and only a rule fix
  * may do that: an LLM patch never touches protected text (CLAUDE.md rules 2 and 7).
  */
-function violatesProtection(p: Patch, regions: readonly ProtectedRegion[]): boolean {
+export function violatesProtection(p: Patch, regions: readonly ProtectedRegion[]): boolean {
   for (const r of regions) {
     if (p.origin === "rule" && p.start === r.start && p.end === r.end) continue;
     if (p.start === p.end) {

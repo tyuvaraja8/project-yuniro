@@ -122,6 +122,8 @@ export const LinkResultSchema = z.object({
     })
     .optional(),
   unverifiedReason: z.enum(["bot-protection", "timeout", "tokenized"]).optional(),
+  /** Apex links only: does the www host resolve? Gates the www fix (SPEC section 9). */
+  wwwHostResolves: z.boolean().optional(),
 });
 export type LinkResult = z.infer<typeof LinkResultSchema>;
 
