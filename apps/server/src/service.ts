@@ -4,6 +4,8 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  runAdvisory,
+  type AdvisoryProvider,
   buildSummary,
   clearOverride,
   dismissPatch,
@@ -45,6 +47,9 @@ export interface ServiceDeps {
   storage: Storage;
   checker: LinkChecker;
   brand: BrandConfig;
+  /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
+  advisory?: AdvisoryProvider;
+  advisoryTimeoutMs?: number;
   now?: () => number;
   newId?: () => string;
   /** Structured log lines: ids, stages and durations only, never email content. */
@@ -167,11 +172,11 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       {
         overrides: s.overrides,
         ...(s.state ? { state: s.state } : {}),
-        previousFindings: s.findings,
+        previousFindings: s.findings.filter((f) => f.source === "rule"),
       },
     );
     s.state = report.state;
-    s.findings = [...report.findings, ...report.resolved];
+    s.findings = [...report.findings, ...report.resolved, ...(s.advisory ?? [])];
     s.verdict = report.verdict;
     s.ranking = report.ranked.map((r) => ({
       findingId: r.finding.id,
@@ -271,8 +276,46 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         });
       }
 
-      // advisory stage: absent in Phase 1 (ADR-006)
-      await setStage(id, "llm", { state: "skipped", ms: 0 });
+      // advisory stage: no model in Phase 1 (ADR-006), so it reads "skipped"; if a provider is
+      // ever configured its answer is validated, capped at warning and kept out of the verdict
+      current = "llm";
+      if (!deps.advisory) {
+        await setStage(id, "llm", { state: "skipped", ms: 0 });
+      } else {
+        const t3 = now();
+        await setStage(id, "llm", { state: "running" });
+        const snap = await load(id);
+        const result = await runAdvisory(
+          deps.advisory,
+          {
+            html: snap.state?.current ?? snap.input.html,
+            ...(snap.input.subject !== undefined ? { subject: snap.input.subject } : {}),
+            ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
+          },
+          { timeoutMs: deps.advisoryTimeoutMs ?? 20_000 },
+        );
+        log({
+          event: "advisory",
+          id,
+          state: result.state,
+          count: result.findings.length,
+          dropped: result.dropped,
+          ...(result.reason ? { reason: result.reason } : {}),
+        });
+        if (result.findings.length > 0) {
+          await withLock(id, async () => {
+            const s = await load(id);
+            s.advisory = result.findings;
+            rerun(s);
+            await storage.save(s);
+          });
+          await emit(id, { type: "findings", data: { findings: result.findings } });
+        }
+        await setStage(id, "llm", {
+          state: result.state === "done" ? "done" : "skipped",
+          ms: now() - t3,
+        });
+      }
       current = "verdict";
       await setStage(id, "verdict", { state: "done", ms: 0 });
     } catch (err) {
@@ -396,6 +439,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           });
         }
         s.state = result.state;
+        s.advisory = []; // their positions were in the text before this fix
         rerun(s);
         await storage.save(s);
         return {
