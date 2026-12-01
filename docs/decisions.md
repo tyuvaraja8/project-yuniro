@@ -65,6 +65,8 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 ## Open questions for the owner (unverified; do not assume)
 - OpenRouter prompt-retention policy. Until confirmed, LLM layer is sample-content-only. **Still open.** Owner wants to use the Nemotron 3 Ultra free model via OpenRouter; the model's id and its providers' data policies must be checked and recorded in `config/models.json` before any real email content is sent (needed from M6). Owner asked how to verify; see the chat answer on 2026-12-01.
 
+- **Open, to test in M6:** the spec sets `data_collection: deny` on every request, but the free Nemotron 3 Ultra and Gemma 4 26B/31B endpoints reportedly each run on one provider that retains prompts (NVIDIA: logs, may train; Google: about 55 days, no training; all third-party, unverified, openrouter.ai was unreachable from the build machine). With `deny`, OpenRouter may route to no free endpoint, so the LLM stage would show "skipped". Until the owner verifies a model, the LLM layer is synthetic-content-only (the builder's recommendation; owner has not ruled on real content).
+
 ### Answered by the owner (2026-12-01)
 - Tokenized sample values per brand: none exist yet. The builder invents synthetic ones (fake data only) in the example brand's `tokenSampleValues`. _(My call, from owner permission.)_
 - UTM parameters and campaign pattern: no fixed set or pattern. The builder invents defaults: `utm_source`, `utm_medium`, `utm_campaign` required, campaign pattern `^[a-z0-9_]+$` (already in `config/brands/example-brand.json`). _(My call, from owner permission.)_
