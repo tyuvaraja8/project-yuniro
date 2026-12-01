@@ -41,6 +41,12 @@ const ADDRESS_PATTERNS: RegExp[] = [
   /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/, // UK postcode
   /\b[A-Z]\d[A-Z]\s?\d[A-Z]\d\b/, // Canadian postcode
   /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,4}(?:Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Place|Pl|Terrace|Square|Sq|Highway|Hwy)\b\.?/i,
+  /\bP\.?\s?O\.?\s+Box\s+\d+/i, // PO box
+  /\b(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT)\s+\d{4}\b/, // Australian state and postcode
+  /\b\d{4}\s?[A-Z]{2}\b/, // Dutch postcode
+  /〒\s?\d{3}-\d{4}/, // Japanese postal code
+  /\b\d{1,5},?\s+(?:rue|avenue|boulevard|calle|avenida|via|viale|piazza|place)\s+[\p{L}'.-]+/iu, // French, Spanish, Italian streets
+  /[\p{L}.-]{2,40}(?:straße|strasse)\s+\d{1,4}\b/iu, // German streets
 ];
 
 export const addressCheck: Check = {
@@ -54,6 +60,13 @@ export const addressCheck: Check = {
         !insideComment(ctx, r.start, r.end),
     );
     if (hasMemberString) return [];
+    const hasAddressElement = ctx.doc.tags.some(
+      (t) =>
+        t.name === "address" &&
+        t.closeStart !== undefined &&
+        ctx.doc.textBlocks.some((b) => b.start >= t.end && b.end <= (t.closeStart as number)),
+    );
+    if (hasAddressElement) return [];
     const text = ctx.doc.textBlocks.map((b) => b.text).join("\n");
     if (ADDRESS_PATTERNS.some((p) => p.test(text))) return [];
     const lower = text.toLowerCase();

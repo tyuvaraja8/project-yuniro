@@ -176,9 +176,10 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   // open blockers are listed in ranked order, so a viewer never has to rank anything itself
   const open = new Set(computed.openBlockers);
   const order = ranked.map((r) => r.finding.id).filter((id) => open.has(id));
+  const placed = new Set(order);
   const verdict: Verdict = {
     ...computed,
-    openBlockers: [...order, ...computed.openBlockers.filter((id) => !order.includes(id))],
+    openBlockers: [...order, ...computed.openBlockers.filter((id) => !placed.has(id))],
   };
 
   const now = new Set(findings.map((f) => f.id));

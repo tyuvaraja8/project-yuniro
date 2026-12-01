@@ -79,19 +79,16 @@ export function rankBlockers(findings: readonly Finding[], doc: ParsedDocument):
   );
   const cta = primaryCta(doc);
   const bodyStart = doc.tags.find((t) => t.name === "body")?.end ?? 0;
-  const topBlocks = doc.textBlocks
-    .filter(
-      (b) =>
-        b.start >= bodyStart &&
-        !doc.tags.some(
-          (t) =>
-            t.name === "title" &&
-            t.closeStart !== undefined &&
-            b.start >= t.end &&
-            b.end <= t.closeStart,
-        ),
-    )
-    .slice(0, NEAR_TOP_TEXT_BLOCKS);
+  // the first few text blocks of the body (not the page title); looked at one by one and stopped
+  // early, so a huge email does not cost a pass over every tag for every block
+  const titles = doc.tags.filter((t) => t.name === "title" && t.closeStart !== undefined);
+  const topBlocks: typeof doc.textBlocks = [];
+  for (const b of doc.textBlocks) {
+    if (topBlocks.length >= NEAR_TOP_TEXT_BLOCKS) break;
+    if (b.start < bodyStart) continue;
+    if (titles.some((t) => b.start >= t.end && b.end <= (t.closeStart as number))) continue;
+    topBlocks.push(b);
+  }
   const counts = new Map<string, number>();
   for (const f of blockers) counts.set(f.ruleId, (counts.get(f.ruleId) ?? 0) + 1);
 

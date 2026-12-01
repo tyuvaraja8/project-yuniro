@@ -23,7 +23,20 @@ const TRIGGERS: RegExp[] = [
   /\bcash bonus\b/gi,
   /\bfree\s*!+/gi,
   /\${3,}/g,
+  /\border now\b/gi,
+  /\bspecial promotion\b/gi,
+  /\bwhile supplies last\b/gi,
+  /\bno credit check\b/gi,
+  /\bonce in a lifetime\b/gi,
+  /\bdouble your\b/gi,
+  /\bthis is not spam\b/gi,
+  /\bearn extra (?:cash|money|income)\b/gi,
+  /\bpre-?approved\b/gi,
+  /\bas seen on\b/gi,
+  /\bwhat are you waiting for\b/gi,
 ];
+
+const FIELD_SPAN = { start: 0, end: 0 };
 
 const docEnd = (ctx: CheckContext) => ({ start: ctx.doc.html.length, end: ctx.doc.html.length });
 const wordCount = (ctx: CheckContext): number =>
@@ -85,6 +98,49 @@ export const spamSignalsCheck: Check = {
           { evidence: { reason: "link-density", links, words } },
         ),
       );
+    }
+
+    // shouting and exclamation marks in the visible copy
+    const plain = ctx.doc.textBlocks.map((b) => b.text.replace(/%%[^%]*%%/g, " ")).join(" ");
+    const loud = plain.match(/\b[A-Z]{4,}\b/g) ?? [];
+    if (loud.length >= 5 && loud.length / Math.max(words, 1) >= 0.1) {
+      out.push(
+        propose(
+          "SPAM-001",
+          docEnd(ctx),
+          `${loud.length} words are written in ALL CAPS, which readers and spam filters treat as shouting.`,
+          { evidence: { reason: "shouting", words: loud.length } },
+        ),
+      );
+    }
+    const bangs = (plain.match(/!/g) ?? []).length;
+    if (bangs >= 5) {
+      out.push(
+        propose(
+          "SPAM-001",
+          docEnd(ctx),
+          `The copy has ${bangs} exclamation marks, which can look like spam.`,
+          { evidence: { reason: "exclamation-heavy", count: bangs } },
+        ),
+      );
+    }
+
+    // trigger phrases in the subject line
+    if (ctx.subject) {
+      for (const re of patterns) {
+        re.lastIndex = 0;
+        for (const m of ctx.subject.matchAll(re)) {
+          if (allowed.includes(m[0].toLowerCase())) continue;
+          out.push(
+            propose(
+              "SPAM-001",
+              FIELD_SPAN,
+              `"${m[0]}" in the subject is a phrase spam filters often watch for.`,
+              { evidence: { reason: "trigger-phrase", field: "subject", text: m[0] } },
+            ),
+          );
+        }
+      }
     }
     return out;
   },

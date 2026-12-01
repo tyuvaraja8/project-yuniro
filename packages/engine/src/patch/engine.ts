@@ -67,15 +67,45 @@ function overlaps(a: { start: number; end: number }, b: { start: number; end: nu
  * may do that: an LLM patch never touches protected text (CLAUDE.md rules 2 and 7).
  */
 export function violatesProtection(p: Patch, regions: readonly ProtectedRegion[]): boolean {
-  for (const r of regions) {
-    if (p.origin === "rule" && p.start === r.start && p.end === r.end) continue;
-    if (p.start === p.end) {
-      if (r.start < p.start && p.start < r.end) return true;
-    } else if (p.start < r.end && r.start < p.end) {
-      return true;
-    }
+  const touches = (r: ProtectedRegion): boolean => {
+    if (p.origin === "rule" && p.start === r.start && p.end === r.end) return false;
+    if (p.start === p.end) return r.start < p.start && p.start < r.end;
+    return p.start < r.end && r.start < p.end;
+  };
+  if (!isOrdered(regions)) return regions.some(touches);
+
+  // The parser lists regions in order and never overlapping, so their ends are in order too:
+  // find the first region that ends after the patch starts, then look only at regions that begin
+  // before the patch ends. (A 2 MB email can hold ~90,000 regions and as many proposed fixes.)
+  let lo = 0;
+  let hi = regions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((regions[mid] as ProtectedRegion).end > p.start) hi = mid;
+    else lo = mid + 1;
+  }
+  const limit = p.start === p.end ? p.start : p.end;
+  for (let i = lo; i < regions.length; i++) {
+    const r = regions[i] as ProtectedRegion;
+    if (r.start >= limit) break;
+    if (touches(r)) return true;
   }
   return false;
+}
+
+const orderedCache = new WeakMap<readonly ProtectedRegion[], boolean>();
+
+/** True when the regions are sorted by start with non-decreasing ends (checked once per list). */
+function isOrdered(regions: readonly ProtectedRegion[]): boolean {
+  const known = orderedCache.get(regions);
+  if (known !== undefined) return known;
+  let ordered = true;
+  for (let i = 1; i < regions.length && ordered; i++) {
+    const [a, b] = [regions[i - 1] as ProtectedRegion, regions[i] as ProtectedRegion];
+    ordered = b.start >= a.start && b.end >= a.end;
+  }
+  orderedCache.set(regions, ordered);
+  return ordered;
 }
 
 const PROTECTED_SYNTAX = /%%|<!--\s*\[if|<!\[endif\]/i;
