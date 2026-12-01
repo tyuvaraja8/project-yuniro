@@ -3,12 +3,14 @@ paths:
   - "packages/engine/src/llm/**"
 ---
 
-# LLM layer rules (offline only, ADR-006)
+# LLM layer rules (ADR-006, amended 2026-12-02)
 
-- **There is no LLM in Phase 1 and no online provider, ever.** Do not add OpenRouter, the Anthropic API, OpenAI, Hugging Face or any hosted client, SDK, router or key. Hosted models retain prompts, which is against the owner's terms.
-- `config/models.json` allows only `stub` (recorded responses, used by tests). `ModelsConfigSchema` rejects every online provider and any `local` provider whose `baseUrl` is not loopback or a private address. A model entry must be marked `runsLocally`.
-- A locally hosted model is a later owner decision. Until the owner approves a runtime and where its weights come from, build nothing beyond the seam.
-- The `llm` stage reads "skipped" while no model is configured. A failed or absent stage never changes the report.
-- If a model is ever added, these guardrails apply: advisory only (`source: "llm"`, `confidence`, capped at `warning`, never changes the verdict); every finding cites an exact span of the original HTML that is verified, otherwise dropped; suggested fixes are Patches with `origin: "llm"` ("AI-suggested"), previewed, never auto-applied, refused if the range touches a protected region; responses validated against zod schemas; cache by content hash; send structured extracts, not raw HTML; never log full email HTML.
-- Only `src/network/` may open a socket. The `llm/` module must not import any network module (an architecture test enforces this); a future local provider would talk to loopback through the network module.
-- Tests use the stub and recorded responses. `npm run check` makes no network call.
+- **Offline is the default and the shipped state.** `config/models.json` is `stub`. No model is called unless someone passes the demo config on purpose.
+- **Hosted models are demo-only.** The `hosted-demo` provider (free OpenRouter models) may send only the exact content of the shipped synthetic samples. The gate is a content-hash allowlist built from `fixtures/demo/`, checked in code before any request is built. Pasted or other content is refused and the stage reads "skipped". Free endpoints may keep and train on prompts; that is acceptable only because nothing but synthetic content can reach them.
+- The key comes from the `OPENROUTER_API_KEY` environment variable only. Never write it to a file, a log, an error message, the report or the export. Never print it in chat.
+- The hosted client is one `fetch` call inside `src/network/`. No SDK. The `llm/` module imports no network module (the architecture test enforces this); a provider is injected.
+- Demo mode needs `acknowledgeEgress: true`, like live link checking. Never enable it in the shipped config or in a test that is not against a local fake server.
+- A `local` provider (loopback or private address) stays the route for real email. `ModelsConfigSchema` rejects any other provider and any `local` address that is not private.
+- The `llm` stage reads "skipped" while no model is configured, when the content is not a demo sample, or when a call fails or times out. A failed or absent stage never changes the report or the verdict.
+- Guardrails for everything a model says: advisory only (`source: "llm"`, `confidence`, capped at `warning`, never changes the verdict); every finding cites an exact span of the original HTML that is verified, otherwise dropped; suggested fixes are Patches with `origin: "llm"` ("AI-suggested"), previewed, never auto-applied, refused if the range touches a protected region; responses validated against zod schemas; cache by content hash; never log full email HTML or the model's raw reply.
+- Tests use the stub and a local fake server. `npm run check` makes no outside call.

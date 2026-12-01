@@ -28,6 +28,13 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Live link checking stays available as an opt-in mode that is off by default (owner confirmed, 2026-12-01). It needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`, sends URLs (never email content) to the hosts named in the email, and is never enabled in a shipped config.
 - Offline LLM inference without any local model is not possible; the options and where each task stands are in SPEC section 10. For now: no LLM.
 
+## Decided 2026-12-02: hosted-model demo mode (owner, ADR-006 amended)
+- The owner approved showing real LLM inference in the demo, using scaffolded HTML and AMPscript with no sensitive data. This narrowly reverses "no hosted model, ever".
+- Guards (all in code): only the exact content of the shipped synthetic samples (hash allowlist from `fixtures/demo/`) can be sent; the demo config is separate from the shipped one and needs `acknowledgeEgress: true`; the key is the `OPENROUTER_API_KEY` environment variable only; one `fetch` in `src/network/`, no SDK; model output stays advisory (warning cap, span-verified, schema-validated, never touches the verdict).
+- Accepted risk: free endpoints may retain and train on prompts. Acceptable only because non-synthetic content cannot reach them.
+- Unchanged: the shipped build is offline (`stub`), Q2 deterministic heuristics are Phase 3, and a local model remains the route for real email.
+- Alternative rejected: a marker comment in the HTML to mark content "synthetic" (anyone can add it to real email).
+
 ## My call (assumed by the design author; confirm before relying on them)
 - Undo for applied changes. **Superseded: no undo (see above).**
 - TypeScript/Node, in-memory state.

@@ -5,7 +5,7 @@ ranked list of blockers, and fixes applied as exact, reviewable text edits. The 
 is [SPEC.md](SPEC.md); project rules are in [CLAUDE.md](CLAUDE.md); decisions are in
 [docs/decisions.md](docs/decisions.md); progress is in [docs/phases.md](docs/phases.md).
 
-**The product runs completely offline.** No email content, URL, telemetry or model prompt leaves the machine: no online LLM, no cloud store, no cloud host (ADR-006 in SPEC.md). Live link checking is an opt-in mode and is off in the shipped `config/app.json`.
+**The product runs completely offline by default.** No email content, URL, telemetry or model prompt leaves the machine: no cloud store, no cloud host (ADR-006 in SPEC.md). Live link checking is an opt-in mode and is off in the shipped `config/app.json`. For demos only, an opt-in hosted-model mode can send the shipped synthetic samples (nothing else) to a free hosted model; it is off in every shipped config (ADR-006 amendment, 2026-12-02).
 
 **Status:** milestones M1 (engine core) and M2 (deterministic rules, verdict, ranking, overrides)
 are built. The engine runs all 33 rules over an email and returns a verdict, ranked blockers and
