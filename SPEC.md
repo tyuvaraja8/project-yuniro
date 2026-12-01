@@ -1,0 +1,1058 @@
+# Email Pre-Flight QA: System Design Specification
+
+Dec 1, 2026 · @Yuvaraja Yuvaraja
+
+Email Pre-Flight QA is a pre-send gate: someone pastes finished HTML and gets a go/no-go plus the few blockers that matter, with fixes applied as exact, reversible text edits. This specification turns the rough design into a buildable system for a Phase 1 demo with a credible path to production. Implementers start at section 21; reference data is in Appendices A to E.
+
+## 1. Overview and scope
+
+**Problem.** Email errors are caught after send or through slow manual checks. Generative AI is raising content volume, so human review needs fast, reliable checks to stay trustworthy.
+
+**Solution.** A pre-send gate for finished HTML. The user pastes the email, receives GO or NO-GO, sees a short ranked list of blockers, and applies fixes through a review queue. Salesforce Marketing Cloud (SFMC) is the first target platform, delivered through a profile system so other platforms can be added.
+
+**Users.** Campaign managers and email developers, with a reviewer who can read the same report. Marketing emails are the focus.
+
+**Delivery shape.** A demo first, built so storage, queues and an API consumer can be added later without changing the check engine.
+
+|  | In scope | Out of scope |
+| --- | --- | --- |
+| Input | Finished HTML, optional subject and preheader | Pre-development asset review of any kind |
+| Checks | Links, UTMs, tokens, subject, alt text, compliance, accessibility, spam heuristics | Real inbox rendering and deliverability testing |
+| Output | Verdict, ranked blockers, fix queue, applied-changes diff, HTML export | Sending, or blocking sends inside the ESP |
+| Platform | SFMC profile first | Accounts, multi-user, persistent storage (demo only) |
+| Data | Sample and test content | Real subscriber data |
+
+**Anti-goals (failure even if the code works).**
+
+- False-positive noise that trains people to ignore the tool. The system favors fewer, higher-confidence blockers.
+- Slow results.
+- A verdict that depends on an LLM and is not repeatable.
+- Email content sent somewhere the owner did not intend.
+- Fixes that silently change meaning or corrupt AMPscript.
+
+**Provenance labels.** Items in this spec carry a tag where the source was explicit: *Decided* (confirmed by the owner), *Default* (assumed without discussion), *Proposed* (the design author's call, open to change). Untagged items are specification detail derived from those choices.
+
+## 2. Requirements
+
+The system has 24 functional requirements in three priority tiers and 8 measurable non-functional targets. Priority: **P1** = Phase 1 demo, **P2** = Phase 2, **P3** = Phase 3.
+
+### Functional requirements
+
+| ID | Requirement | Priority | Source |
+| --- | --- | --- | --- |
+| FR-01 | Accept pasted HTML up to 2 MB plus optional subject, preheader, profile and LLM on/off | P1 | Decided |
+| FR-02 | Accept both rendered HTML and templates with unrendered tokens | P1 | Default |
+| FR-03 | Return GO or NO-GO with ranked top blockers | P1 | Decided |
+| FR-04 | Check links: format rule, malformed, placeholder, http, localhost or staging, whitespace | P1 | Decided |
+| FR-05 | Flag suspicious links: raw IP, shorteners, lookalike or punycode, anchor/href domain mismatch, user@host | P1 | Decided |
+| FR-06 | Live link checks: HTTP status, redirect chain, landing-page capture | P1 | Decided |
+| FR-07 | Check UTMs: presence, consistency, casing, configurable required set | P1 | Default |
+| FR-08 | Detect tokens and AMPscript without fallbacks, malformed or unclosed | P1 | Decided |
+| FR-09 | Check subject length and style; treat a missing subject as "not provided" | P1 | Default |
+| FR-10 | Check alt text on content images | P1 | Decided |
+| FR-11 | Check compliance: unsubscribe link (a Phase 1 blocker) and physical address | P1 | Default |
+| FR-12 | Detect leftover placeholder text (lorem ipsum, \[Insert ...\], TODO) | P2 | Default |
+| FR-13 | Accessibility checks mapped to WCAG levels, including contrast | P2 | Default |
+| FR-14 | Spam-risk heuristics plus Gmail \~102KB clipping size check | P2 | Default |
+| FR-15 | Review queue: list, apply, dismiss, apply selection | P1 | Decided |
+| FR-16 | Applied-changes page with exact ordered before/after diffs and current HTML | P1 | Decided |
+| FR-17 | Re-run deterministic checks after each apply so the verdict updates | P1 | Decided |
+| FR-18 | "Mark as OK" human override with a note; verdict recalculates live | P1 | Decided |
+| FR-19 | Streaming progress bar across parse, static, links, LLM and verdict stages | P1 | Decided |
+| FR-20 | Raw data page and polished UI over one JSON data source | P1 | Decided |
+| FR-21 | Self-contained HTML export of the report | P1 | Decided |
+| FR-22 | LLM review via OpenRouter: sample token values for tokenized URLs, blank-token test, landing-page match, alt quality, cross-element consistency, summary, fix suggestions | P1 | Decided |
+| FR-23 | LLM fast-follow features: screen-reader transcript, AMPscript explainer, subject variants, natural-language brand rules | P2 | Decided |
+| FR-24 | Per-brand rulesets in config; later: ask-the-report chat, override learning, reviewer note, persistence | P2–P3 | Default |
+
+### Non-functional requirements
+
+| ID | Target | Measure |
+| --- | --- | --- |
+| NFR-01 | Verdict in under about 5 seconds with 50+ links | p95 time from submit to final verdict, LLM off |
+| NFR-02 | Static findings visible within 500 ms of submit | Time to first streamed finding batch |
+| NFR-03 | Deterministic verdict is repeatable | Same input and same link results give an identical verdict |
+| NFR-04 | LLM failure never blocks the report | Stage shows "skipped"; deterministic report completes |
+| NFR-05 | Fixes never corrupt protected regions | Zero edits inside AMPscript, system strings or conditional comments |
+| NFR-06 | Unreachable links never create false blockers | Unreachable maps to "unverified" only |
+| NFR-07 | No email content leaves the system unintentionally | Only OpenRouter calls, live link fetches and Redis state storage leave the app; the first two are inspectable |
+| NFR-08 | Output validated against a shared schema | 100% of API payloads pass runtime validation |
+
+## 3. Constraints and assumptions
+
+Three choices are fixed; everything else is a default or a proposal the owner can change.
+
+| Area | Constraint or assumption | Status |
+| --- | --- | --- |
+| Platform | SFMC first, through a profile system | Decided |
+| Starting point | Finished HTML only | Decided |
+| LLM provider | Chosen by config: OpenRouter free (:free) models, or the Anthropic API (section 19). OpenRouter free models share 20 requests per minute and 50 per day, or 1,000 per day on an account with purchased credits | Decided |
+| Stack | TypeScript and Node end to end, with a shared schema-validated findings format | Proposed |
+| State | Redis (Upstash, from the Vercel Marketplace) behind the storage interface, with a short time-to-live; no accounts and no relational database | Decided |
+| Inputs | Subject and preheader optional; no from-name field; missing optional fields show "not provided" and never block | Decided / Proposed |
+| Data | Requests set data\_collection to deny, which excludes free endpoints that may train on prompts; zdr is also set where the model has such an endpoint. Sample content only until the owner records each chosen model's retention policy (section 19) | Open (see section 19) |
+| Links | Live fetches go to whatever hosts the email contains, so the fetcher must be treated as an egress risk | Derived |
+| Hosting | Vercel functions for the app, with Upstash Redis for session state. Vercel allows a 4.5 MB request body, so the 2 MB input fits; Upstash free tier allows 500K commands per month and 10 MB per request | Decided |
+
+### Left to the builder
+
+- Specific libraries and UI framework.
+- Exact SFMC "has a fallback" patterns per token type, and the full SFMC system-string list, validated against sample SFMC templates. Starter lists are in Appendix C.
+- OpenRouter model selection and fallback order.
+- Color-contrast method and dark-mode handling.
+- Heuristics separating content images from tracking pixels and spacers.
+- Concurrency and timeout values for link checks (starting values are suggested in section 9).
+
+## 4. Architecture
+
+The system is one TypeScript app on Vercel functions, with Redis for state, around a standalone check engine; the browser, the API and the engine each have one job, and email content goes only to OpenRouter and Redis, while link hosts receive only URLs.
+
+&#91;embedded content: system architecture · 3 layers, 2 external services\]
+
+Dashed boxes are optional or external: the LLM stage can be switched off, and link hosts, OpenRouter and Redis are the only outside services. The verdict stage reads rule findings and human overrides only.
+
+### Component responsibilities
+
+| Component | Responsibility | Interface |
+| --- | --- | --- |
+| Browser pages | Render the verdict, queue, diffs and raw JSON; hold no business logic | JSON API and event stream |
+| JSON API | Validate input, create analyses, serve state, apply patches, export | `Analysis` and `Patch` schemas |
+| Event stream | Push stage progress, findings, link results and verdict changes | Server-Sent Events (section 6) |
+| Session store | Hold analyses, the event log and the link-result cache in Redis, with a short time-to-live | `get`, `put`, `list` behind a storage interface |
+| Check engine | Parse, run rules, orchestrate link checks and LLM calls, compute the verdict; no web dependencies | `run(input, profile, options)` returning an event emitter |
+| Patch engine | Validate, apply and re-anchor text edits | `Patch`, offset map |
+| Platform profile | SFMC token syntax, system strings and link rules; new platforms add a profile, not engine code | Profile config |
+| Link checker | Classify, resolve tokens, fetch, capture landing pages | `LinkResult` |
+| LLM client | Build structured extracts, call OpenRouter, validate output, cache | Findings and patches |
+
+### Data flow
+
+1. The UI posts the HTML; the API validates it, creates an analysis in Redis, returns its ID, and keeps analyzing in the background after responding.
+2. The UI opens the event stream, which reads the analysis's event log from Redis. The engine parses and writes static findings to the log within 500 ms.
+3. Link checks run in parallel and stream results. LLM calls start when their inputs are ready; the landing-page call waits for link results. Neither blocks the verdict.
+4. The verdict recalculates as findings arrive and is final once rules and link checks finish.
+5. The user applies fixes from the queue. The patch engine edits the text, deterministic checks re-run, and the verdict updates.
+6. Export renders the stored analysis as a self-contained HTML report.
+
+## 5. Data model
+
+Every stage reads and writes one schema-validated shape, so the polished UI, the raw data page and the export all render the same data. Types below are illustrative TypeScript; the builder owns the final schema library.
+
+```ts
+type Severity = "blocker" | "warning" | "info";
+type Source   = "rule" | "llm";
+
+interface Analysis {
+  id: string;
+  createdAt: string;
+  input: { html: string; subject?: string; preheader?: string;
+           profile: "sfmc"; llmEnabled: boolean };
+  stages: Record<StageName, StageState>;   // parse | static | links | llm | verdict
+  findings: Finding[];
+  links: LinkResult[];
+  patches: Patch[];
+  overrides: Override[];
+  verdict: { result: "go" | "no-go"; openBlockers: string[];
+             byCategory: Record<Category, { pass: number; warn: number; fail: number }> };
+  currentHtml: string;                      // original with applied patches
+}
+
+interface Finding {
+  id: string;                               // stable hash of ruleId + span + content hash
+  ruleId: string;                           // e.g. LINK-001
+  category: Category;
+  severity: Severity;
+  source: Source;
+  confidence?: "high" | "medium" | "low";   // required when source = llm
+  span: { start: number; end: number };     // offsets into the ORIGINAL html
+  message: string;
+  evidence?: Record<string, unknown>;
+  patchIds: string[];
+  status: "open" | "resolved" | "overridden";
+}
+
+interface Patch {                             // exact text edit, never a re-serialization
+  id: string; findingId: string;
+  start: number; end: number; replacement: string;
+  reason: string; risk: "low" | "medium" | "high";
+  origin: "rule" | "llm";                   // llm patches are labeled AI-suggested
+  state: "proposed" | "applied" | "dismissed" | "stale";
+}
+
+interface Override { findingId: string; note: string; at: string }
+
+interface LinkResult {
+  url: string; resolvedUrl?: string;
+  state: "ok" | "ok-redirect" | "broken" | "unverified";
+  status?: number; chain: string[]; domainChanged: boolean; httpsDowngrade: boolean;
+  landing?: { title?: string; h1?: string; excerpt?: string; soft404: boolean };
+  unverifiedReason?: "bot-protection" | "timeout" | "tokenized";
+}
+```
+
+**Design rules.**
+
+- Offsets always refer to the original HTML. When patches are applied, the engine maintains an offset map so each finding and pending patch can be re-anchored.
+- Finding IDs are deterministic, so a re-run after a fix keeps overrides attached to the same finding.
+- `confidence` is required on LLM findings and absent on rule findings.
+- LLM findings may not exceed `warning` severity unless a human promotes them (see section 10).
+
+## 6. API contracts
+
+One JSON API feeds every viewer. This surface is a *Proposed* starting point; the builder may refine paths and names, but the capabilities are required.
+
+| Capability | Endpoint (proposed) | Request | Response |
+| --- | --- | --- | --- |
+| Create analysis | `POST /api/analyses` | `html`, optional `subject`, `preheader`, `profile`, `llm` (bool) | `201` with `id`; analysis starts immediately |
+| Fetch analysis | `GET /api/analyses/:id` | none | Full `Analysis` JSON (used by the raw data page and the export) |
+| Stream progress | `GET /api/analyses/:id/events` | none | Server-Sent Events stream (below) |
+| Record override | `PUT /api/analyses/:id/overrides/:findingId` | `note` | Updated verdict and finding |
+| Clear override | `DELETE /api/analyses/:id/overrides/:findingId` | none | Updated verdict and finding |
+| List fix queue | `GET /api/analyses/:id/patches` | optional `state` filter | Patches with preview text |
+| Apply fixes | `POST /api/analyses/:id/patches/apply` | `patchIds[]` | Applied patches, new `currentHtml`, re-run results, updated verdict |
+| Dismiss fix | `POST /api/analyses/:id/patches/:patchId/dismiss` | none | Updated patch |
+| Export report | `GET /api/analyses/:id/export.html` | none | Self-contained HTML file |
+| Raw page extras | `GET /api/health` | none | LLM calls remaining today, version |
+
+### Streaming events
+
+Server-Sent Events fits the one-way flow from server to browser and needs no extra infrastructure. Each event has a `type` and a JSON `data` body.
+
+| Event | Payload | When |
+| --- | --- | --- |
+| `stage` | `{ name, state: "running" \| "done" \| "skipped" \| "failed", progress?: { done, total } }` | Stage changes; link progress sends `done` of `total` |
+| `findings` | `{ findings: Finding[] }` | Batches as checks complete; static findings arrive first |
+| `link` | `LinkResult` | Each link finishes |
+| `verdict` | `Analysis.verdict` | Each time the verdict changes |
+| `complete` | `{ elapsedMs }` | All stages finished |
+
+The engine appends every event to a per-analysis log in Redis. Each stream connection reads that log from the last event ID the client saw (the standard Last-Event-ID header), so a late or reconnecting client replays what it missed and then follows live events, and any function instance can serve any request. The create endpoint keeps the analysis running after it responds (for example with Vercel's waitUntil). A client that does not support streaming can poll `GET /api/analyses/:id` for the same data.
+
+### Error contract
+
+| Status | Meaning | Body |
+| --- | --- | --- |
+| 400 | Schema validation failed or HTML missing | `{ error: "invalid_input", fields: [...] }` |
+| 404 | Unknown analysis or patch | `{ error: "not_found" }` |
+| 409 | Patch conflict or stale patch | `{ error: "patch_conflict", conflictsWith: [...] }` |
+| 413 | HTML larger than 2 MB | `{ error: "too_large", limitBytes }` |
+| 429 | LLM daily budget exhausted (create still succeeds with LLM stage skipped) | `{ error: "llm_budget" }` |
+
+## 7. Parser and patch engine
+
+Every fix is a text edit at exact character positions in the original HTML; the document is never re-serialized. That single rule makes the applied-changes diff trustworthy and keeps AMPscript intact, because typical HTML parsers corrupt SFMC syntax when they rewrite a document.
+
+### Parser requirements
+
+1. **Tolerant.** Malformed or partial HTML must parse without throwing; problems become findings, not crashes.
+2. **Position-preserving.** Every extracted element (link, image, text block, token, heading, table) carries `start` and `end` offsets into the original string.
+3. **SFMC-aware.** Before HTML parsing, a pre-pass tokenizes the protected regions below and masks them so the HTML parser sees neutral placeholders of equal length, which keeps offsets aligned.
+
+### Protected regions
+
+Rules may read these regions. Fixes may not write inside them, except a fix that targets the region itself (for example adding a fallback to a token).
+
+| Region | Syntax example |
+| --- | --- |
+| AMPscript block | `%%[ ... ]%%` |
+| Inline AMPscript | `%%=v(@x)=%%` |
+| Personalization token | `%%FirstName%%` |
+| System string | `%%unsub_center_url%%`, `%%view_email_url%%` |
+| Outlook conditional comment | `<!--[if mso]> ... <![endif]-->` |
+
+### Patch application
+
+| Step | Behavior |
+| --- | --- |
+| Validate | Confirm `start`/`end` fall in range, outside protected regions, and the text at the span still matches the expected original text |
+| Detect overlap | Reject a patch that overlaps another applied patch; mark overlapping proposed patches `stale` |
+| Apply | Splice the replacement into the current HTML |
+| Re-anchor | Shift offsets of all other proposed patches and findings by the length delta |
+| Re-validate | Re-check other proposed patches against the new text; any that no longer match become `stale` and are dropped from the queue with a note |
+| Re-run | Re-run deterministic checks on the new HTML so findings and verdict update |
+
+Applying several selected patches runs them in descending offset order so earlier offsets stay valid, then re-anchors once.
+
+## 8. Check catalog
+
+The deterministic layer owns the verdict, and every result is repeatable and explainable. Rule IDs below are proposed identifiers; severity follows the blocker list in section 11. Thresholds marked *Default* are configurable per brand.
+
+| Rule ID | Check | Severity | Fix offered |
+| --- | --- | --- | --- |
+| LINK-001 | Link lacks the `https://www.` form (apex domain only; any other subdomain passes) and does not land on a live page | Blocker | Add `www` if that host resolves |
+| LINK-002 | Same as LINK-001 but lands on a live page | Warning ("Review") | Add `www` if that host resolves |
+| LINK-003 | Empty or placeholder href (`#`, `javascript:`, blank) on a non-anchor link | Blocker | None |
+| LINK-004 | `http` instead of `https` | Warning | Upgrade scheme if https responds |
+| LINK-005 | localhost, staging or internal host | Blocker | None |
+| LINK-006 | Stray whitespace in href | Warning | Trim |
+| LINK-007 | Suspicious: raw IP host, shortener, lookalike or punycode domain, `user@host` trick | Warning | None |
+| LINK-008 | Anchor text shows one domain while href goes to another | Warning | None |
+| LINK-009 | Broken link (4xx, 5xx, DNS failure) | Blocker | None |
+| LINK-010 | Redirect chain too long, domain change or https downgrade | Warning | Replace with final URL when safe |
+| LINK-011 | Soft-404 signs on landing page | Warning | None |
+| LINK-012 | Link could not be verified (bot protection, timeout, tokenized) | Info ("unverified") | None |
+| UTM-001 | Required UTM parameter missing on a non-exempt link | Warning | Append parameter from brand config |
+| UTM-002 | UTM values inconsistent across links | Warning | Align to majority value |
+| UTM-003 | UTM casing differs from convention | Info | Normalize case |
+| TOK-001 | Token or AMPscript output with no fallback | Blocker | Insert fallback pattern for that token type |
+| TOK-002 | Malformed or unclosed token or AMPscript block | Blocker | None |
+| SUBJ-001 | Subject over about 50 characters | Warning | None |
+| SUBJ-002 | Subject over about 70 characters | Blocker | None |
+| SUBJ-003 | ALL CAPS, repeated punctuation, or token in subject | Warning | None |
+| PRE-001 | Preheader too long, missing or repeats subject | Warning | None |
+| IMG-001 | Missing alt on a content image | Blocker | None (LLM may suggest text) |
+| IMG-002 | Junk alt text such as a filename | Warning | None (LLM may suggest text) |
+| CMP-001 | No unsubscribe link or SFMC unsubscribe string | Blocker | None |
+| CMP-002 | No physical address detected | Warning | None |
+| TXT-001 | Leftover text: lorem ipsum, `[Insert ...]`, TODO | Warning | None |
+| A11Y-001 | Missing `lang` attribute | Warning | Add `lang` |
+| A11Y-002 | Vague link text ("click here") | Warning | None |
+| A11Y-003 | Heading order skips levels | Warning | None |
+| A11Y-004 | Layout table missing `role="presentation"` | Warning | Add attribute |
+| A11Y-005 | Color contrast below WCAG threshold; font size too small | Warning | None |
+| SPAM-001 | Trigger words, image-to-text ratio, link density, shorteners | Info | None |
+| SPAM-002 | HTML size near or over about 102KB (Gmail clipping) | Warning | None |
+
+**Rules for rule authors.**
+
+- A check that depends on a missing optional field (subject, preheader) reports "not provided" and cannot produce a blocker.
+- Exempt links (`mailto:`, `tel:`, `#` anchors, SFMC system strings such as `%%unsub_center_url%%`, `%%view_email_url%%` and `%%=RedirectTo(...)=%%`) are not failed by LINK-001, carry their own checks, and are listed in a collapsed Review list with no severity (confirmed). UTM checks also exempt unsubscribe and ESP-wrapped tracking links through an allowlist.
+- Content images exclude tracking pixels and spacers; an intentionally empty alt on a decorative image passes.
+- Accessibility findings map to WCAG levels (A, AA) in `evidence`.
+- Every rule returns a `message` a non-developer can read and the exact `span` it refers to.
+
+## 9. Link checking subsystem
+
+Links are the key risk area and the slowest check, so they run in parallel after the instant static pass and stream results as each link finishes. A link the system cannot verify is shown as "unverified", never as a blocker.
+
+### Per-link pipeline
+
+1. **Classify.** Exempt links (`mailto:`, `tel:`, `#`, SFMC system strings) skip fetching.
+2. **Static rules.** Format, placeholder, scheme, host and suspicious-pattern checks run with no network.
+3. **Resolve tokens.** A URL containing tokens is resolved with sample values generated by the LLM as needed; only token names are sent, never email content. Generated values are stored on the analysis so re-runs are repeatable, and a link checked with a generated value is at most a warning, never a blocker. If the LLM is off or a value cannot be generated, the link becomes `unverified (tokenized)`.
+4. **Fetch.** Send a lightweight `HEAD` request first; fall back to `GET` when the site rejects it. Follow redirects up to a configured limit and record the chain, the final URL, whether the domain changed, and any https downgrade.
+5. **Capture landing page.** Record final status, page title, main heading, and a short text excerpt. The excerpt feeds the LLM landing-page match. Mechanical soft-404 signs are flagged deterministically.
+6. **Classify result.** Map the outcome to a link state (below).
+
+### Link states
+
+| State | Meaning | Verdict effect |
+| --- | --- | --- |
+| `ok` | Final 2xx, no problems | None |
+| `ok-redirect` | Final 2xx but domain change, https downgrade, or long chain | Warning |
+| `broken` | 4xx, 5xx or DNS failure after retries | Blocker (LINK-009) |
+| `unverified` | Bot protection, timeout, or tokenized URL | Info only; never a blocker |
+
+### The `www` rule
+
+Only apex-domain links (no subdomain, for example `https://brand.com`) fail the format rule. A failing link is also fetched live: if it lands on a live page it is a Review warning (LINK-002); if it does not, it stays a blocker (LINK-001). The `www` fix is proposed only after confirming the `www` host actually resolves. The live-page downgrade is confirmed by the owner.
+
+### Concurrency, politeness and caching
+
+These starting values are *Proposed*; the builder tunes them against the 5-second target.
+
+| Setting | Starting value | Reason |
+| --- | --- | --- |
+| Global concurrency | 16 requests | Keeps 50+ links inside the time budget |
+| Per-host concurrency | 2 requests, with a short delay | Avoids tripping bot protection |
+| Per-request timeout | 4 seconds, one retry on network error | Slow hosts become "unverified" rather than stalling the verdict |
+| Redirect limit | 5 hops | Beyond this the chain itself is a finding |
+| Cache | By final-resolved URL in Redis; configurable TTL | Repeated URLs and re-runs after a fix cost no extra requests |
+
+### Fetcher safety
+
+The fetcher requests URLs taken from untrusted email content, so it is an egress and server-side request forgery (SSRF) surface. It must refuse private, loopback and link-local IP ranges, cloud metadata addresses, and non-http(s) schemes, re-check the destination after every redirect, cap response size, and never send cookies or credentials. A blocked internal host is reported as LINK-005, not fetched.
+
+## 10. LLM layer
+
+The LLM is advisory only: it adds findings and suggested fixes, but it never decides the verdict. OpenRouter is the provider (*Decided*). The LLM client is an interface with three implementations: OpenRouter, the Anthropic API, and a stub that returns recorded responses for tests and for development on a network that blocks the providers. Config selects one. With OpenRouter, only free (:free) models are used. Free models share 20 requests per minute and 50 per day, or 1,000 per day on an account with purchased credits; the owner's account is on the 1,000 tier, so the constraints are noise and data policy, not budget.
+
+### Role and limits
+
+- LLM findings are tagged `source: llm`, carry a confidence level, and are capped at *Warning* unless a human promotes them.
+- LLM-suggested fixes always enter the review queue labeled "AI-suggested" with a preview, and are never auto-applied.
+- A finding that does not point to an exact span of the HTML is dropped. The engine verifies the span exists, which also lets LLM suggestions use the same patch model as rule fixes.
+
+### Tasks by phase
+
+| Task | Phase | What it does |
+| --- | --- | --- |
+| Blank-token read test | 1 | Engine renders the email with each token blank; the LLM flags broken sentences such as "Hi , your order..." |
+| Landing-page match | 1 | Compares the CTA's promise with the captured page title, heading and excerpt |
+| Alt text quality | 1 | Judges alt text and suggests replacements; uses the image if a vision-capable model is available, otherwise filename and surrounding copy |
+| Cross-element consistency | 1 | Finds discounts, dates, promo codes and deadlines that disagree between subject, body, CTA and footer; flags past dates and wrong weekdays |
+| Plain-English verdict summary | 1 | Short summary at the top of the report and export |
+| Fix suggestions | 1 | Each with a one-line reason and a risk level |
+| AI-artifact sweep, typo and grammar, semantic link sanity | 1 | Leftover placeholders, invented claims, unsupported superlatives; anchor text, destination and copy that disagree; wrong locale or brand |
+| Screen-reader transcript | 2 | Linear reading of the email as assistive tech would present it |
+| AMPscript explainer and sanity check | 2 | Plain-English explanation of AMPscript blocks |
+| Subject and preheader variants | 2 | Alternatives that respect the length rules |
+| Natural-language brand rules | 2 | For example "discounts must never exceed 30%" |
+| Ask-the-report chat | 3 | Questions answered from the findings |
+| Override learning | 3 | Proposes allowlist rules when the same finding is repeatedly marked OK |
+| Reviewer handoff note | 3 | Summary for the next reviewer |
+
+### Call design
+
+The engine sends structured extracts (links, text blocks, alt text, rendered token variants), not raw HTML. Work is grouped into about four calls per analysis. When the email has tokenized URLs, one small extra call runs first to generate sample token values so link checks can fetch them. The first three calls then run in parallel:
+
+1. Content and consistency
+2. Links and landing pages
+3. Alt text and accessibility
+4. Fixes and summary (runs last because it reads the other results)
+
+### Guardrails
+
+| Guardrail | Behavior |
+| --- | --- |
+| Schema-validated output | Responses must parse against the findings schema; failures are discarded |
+| Failure isolation | A failed or timed-out call marks that stage "skipped"; the deterministic report still completes |
+| Confidence floor | Low-confidence findings sit behind a "show more" toggle |
+| Toggle | LLM layer can be turned off per analysis |
+| Cache | Results cached by a hash of the extract content and prompt version |
+| Model config | Pinned list of free models, each with its recorded data policy, used as a fallback chain; never the openrouter/free router, which picks a random model; back off on HTTP 429 |
+| Budget visibility | The raw page shows the remaining daily call count from OpenRouter's quota counter; the client also stays under 20 requests per minute, and an analysis uses about five calls |
+| Data handling | Every request sets data\_collection to deny, and zdr to true where the chosen model has a zero-data-retention endpoint. Treat the layer as sample-content-only until that model's retention policy is verified (section 19) |
+| Prompt injection | Email content is data; extracts are delimited, and LLM output can only produce findings and patches that pass span and schema validation |
+
+## 11. Verdict and ranking
+
+The verdict is computed only from deterministic findings and human overrides, so it is repeatable (NFR-03). LLM findings can never create or clear a blocker.
+
+### Rules
+
+1. **NO-GO** if any open, non-overridden blocker exists. Otherwise **GO**.
+2. Everything that is not a blocker is a warning or info.
+3. The report shows a pass, warn and fail count per category and no numeric score.
+4. The verdict recalculates after every apply and override.
+
+### Blockers (confirmed)
+
+| Blocker | Rule IDs |
+| --- | --- |
+| Broken link, or unreachable critical link | LINK-009 |
+| Link failing the `https://www.` rule that does not land on a live page | LINK-001 |
+| Empty or placeholder href; localhost or staging host | LINK-003, LINK-005 |
+| Token or AMPscript output without a fallback; malformed token | TOK-001, TOK-002 |
+| Missing unsubscribe | CMP-001 |
+| Missing alt on a content image | IMG-001 |
+| Subject above the hard limit (about 70 characters) | SUBJ-002 |
+
+An apex-domain link that does land on a live page is a Review warning (LINK-002), not a blocker. Unreachable links are "unverified" and never blockers.
+
+### Ranking by blast radius
+
+Blockers are listed so the most damaging come first:
+
+1. Issues on the primary CTA link, or tokens near the top of the email.
+2. Then by number of occurrences of the same issue.
+3. Then by position in the document.
+
+The top of the report shows the few highest-ranked blockers; the rest sit behind an expander. This serves the anti-goal of avoiding long lint reports.
+
+### Mark as OK (human override)
+
+Each finding has a **Mark as OK** control that records an override with a required note. The finding moves to `overridden`, the verdict recalculates live, and the override and note appear in the export. Overrides are cleared individually. An override is keyed to the finding's deterministic ID, so it survives re-runs and fixes elsewhere in the email, and is dropped if the underlying span changes materially.
+
+## 12. Fix lifecycle
+
+A fix changes the HTML only when a person applies it. Each proposed fix is either accepted or dismissed, and an accepted fix is final for the session.
+
+&#91;embedded content: patch lifecycle · 4 states\]
+
+Applying a patch re-runs the deterministic checks, so the banner and category counts update at once.
+
+| From | To | Trigger | Effect |
+| --- | --- | --- | --- |
+| Proposed | Applied | User applies; one click for rule fixes, after a preview for AI-suggested fixes | Replacement spliced in; other patches and findings re-anchored; checks re-run |
+| Proposed | Dismissed | User dismisses | No HTML change; the finding stays open |
+| Proposed | Stale | Another patch overlaps it, or the text at its span no longer matches | Removed from the queue with a note |
+
+The `www` fix is proposed only after the `www` host is confirmed to resolve, so a fix never introduces a broken link.
+
+## 13. UI specification
+
+Five surfaces share one JSON data source, so a UI bug can be separated from a backend bug by comparing the polished page with the raw data page.
+
+| Page | Purpose | Contents |
+| --- | --- | --- |
+| Analyze (polished UI) | Main workflow | Paste box; optional subject and preheader; profile choice; LLM toggle; "load broken sample" button. After a run: large GO/NO-GO banner, ranked blockers each with **Fix** and **Mark as OK**, category pass/warn/fail breakdown, HTML with inline highlights, rendered preview with offending elements outlined, plain-English summary |
+| Raw data | Backend verification | Plain, unstyled output of every stage: findings JSON, stage timings, link results, LLM inputs and outputs, remaining daily LLM call count |
+| Review queue | Decide on fixes | One row per proposed change: the finding it resolves, before/after edit, reason, risk level, and a rule or "AI-suggested" label. Actions: apply, dismiss, apply selection |
+| Applied changes | Audit what changed | Each applied change in order with an exact before/after diff, and the current HTML |
+| HTML export | Share the result | Self-contained report: verdict, summary, findings, overrides, applied changes |
+
+### Progress experience
+
+A progress bar is driven by the streamed stage events: parse, static checks, link checks (n of m), LLM review, verdict. Static results appear first and the verdict updates as results arrive, so the user sees a provisional state within about 500 ms rather than a blank wait. Target: a final verdict in under about 5 seconds with 50+ links (NFR-01).
+
+### Interaction rules
+
+- Deterministic fixes apply in one click; LLM-generated fixes show a preview first.
+- Applying a fix re-runs deterministic checks, so the banner and counts visibly update.
+- While the verdict is provisional (links still running), the banner shows the current state labeled "checking" and never presents a final GO.
+- The rendered preview and highlights are display aids; they never feed back into the HTML text.
+- "Unverified" links are visually distinct from broken ones. Exempt links (mailto, tel, anchors, SFMC system strings) appear in a collapsed Review list for a human glance; they carry no severity and add nothing to the warning count.
+- The "load broken sample" email is a first-class deliverable: it exercises every Phase 1 blocker, a redirect, an unverified link, and an LLM-only warning.
+
+## 14. Quality attributes
+
+The demo targets one user at a time, so the design optimizes for speed, trust and clean seams rather than horizontal scale. Load figures below are assumptions, not measurements.
+
+### Performance budget
+
+| Stage | Budget | Notes |
+| --- | --- | --- |
+| Parse and protected-region pass | 100 ms | Single pass over typical emails (under 200KB) |
+| Static deterministic checks | 300 ms | Pure functions over parsed data; first findings streamed by 500 ms |
+| Link checks, 50+ links | about 3.5 s | 16-way concurrency, 4 s timeout, cache; slow hosts degrade to "unverified" |
+| LLM review | Off the critical path | Verdict does not wait for it; its stage may finish after the verdict is final |
+| Verdict | under 50 ms | Recomputed incrementally as findings arrive |
+
+The 5-second target applies with the LLM toggled off. Redis writes and event-log reads add per-event latency, so events are batched and the overhead is measured early. LLM findings arrive later and update the report without changing the verdict.
+
+### Reliability and failure handling
+
+| Failure | Behavior |
+| --- | --- |
+| Link host times out or blocks bots | Link marked `unverified`; analysis continues |
+| OpenRouter error, timeout or 429 | Stage marked "skipped"; retry with backoff and model fallback, then skip |
+| Malformed HTML or token syntax | Reported as findings; parser never throws to the user |
+| Patch conflict or stale patch | Rejected with the conflicting patch named; queue refreshed |
+| SSE connection drops | Client reconnects and replays events from the last seen sequence number |
+| Input over 2 MB | Rejected with 413 before analysis starts |
+
+### Security and privacy
+
+- **Egress is limited to three paths:** live link fetches (URLs only), OpenRouter calls (structured extracts) and Redis state (the pasted HTML, kept for a short time-to-live of about an hour, over TLS). The first two are logged on the raw page so the owner can see where content went (anti-goal: content sent somewhere unintended).
+- **SSRF protection** on the fetcher as described in section 9.
+- **Sample content only** for the LLM layer until prompt-retention is confirmed.
+- **No secrets in the client.** The OpenRouter key lives only on the server.
+- **Safe rendering.** The preview renders pasted HTML in a sandboxed frame with scripts disabled and remote loads blocked; the pasted HTML is never injected into the app's own DOM.
+- **Export safety.** The export escapes pasted content so a report never executes the email's markup.
+- **No real subscriber data.** The spec forbids it; token resolution uses synthetic sample values. Analysis IDs are unguessable random tokens, because there are no accounts.
+
+### Observability
+
+The raw data page is the primary observability tool for the demo. It exposes stage timings, per-link results, LLM inputs and outputs, cache hit rates and the remaining daily LLM calls. The server also writes structured logs with the analysis ID, stage and duration, with email content excluded by default.
+
+### Path to production
+
+The service is an app around a standalone check engine library with a thin storage interface and an event emitter. To grow toward the full pipeline (approach C in section 16), add a durable database beside Redis, move link checks and LLM calls to a queue with workers, and add authentication. The engine, schema and API do not change.
+
+## 15. Testing and acceptance
+
+The demo is accepted when a deliberately broken sample email produces a fast, convincing, low-noise result, and the safety properties below hold under test.
+
+### Test layers
+
+| Layer | Scope | Examples |
+| --- | --- | --- |
+| Unit | Each rule as a pure function over parsed input | Apex-domain link fails; `www` subdomain passes; shop.brand.com passes; subject at 49, 51 and 71 characters |
+| Parser | Offsets and protected regions over a corpus of SFMC templates | Offsets round-trip; AMPscript, system strings and `[if mso]` blocks are masked and unchanged |
+| Patch engine | Apply, conflict, re-anchor | Overlapping patches rejected; stale patches dropped; apply-all equals sequential apply |
+| Property tests | Randomized patch sequences | Protected regions never change under any patch sequence; offsets stay valid after each apply |
+| Link subsystem | Local test server with scripted responses | Redirect chains, HEAD rejected then GET ok, timeout, soft-404, https downgrade, private-IP refusal |
+| LLM layer | Recorded fixtures and a stub provider | Invalid JSON dropped; span not found dropped; 429 backs off; failure leaves deterministic report intact |
+| API contract | Schema validation of every response and event | Payloads match the shared schema; SSE replay after reconnect |
+| End to end | Browser test over the broken sample | Banner, ranked blockers, fix apply and dismiss, override, export |
+
+### Demo acceptance criteria
+
+| # | Criterion | Linked requirement |
+| --- | --- | --- |
+| AC-1 | The broken sample yields NO-GO with its top blockers ranked by blast radius | FR-03, section 11 |
+| AC-2 | A 50-link email reaches a final verdict in under about 5 seconds with LLM off | NFR-01 |
+| AC-3 | The same input and link results produce an identical verdict on repeated runs | NFR-03 |
+| AC-4 | Applying every deterministic fix leaves AMPscript, system strings and conditional comments byte-identical | NFR-05 |
+| AC-5 | Disabling or failing the LLM still yields a complete deterministic report | NFR-04 |
+| AC-6 | A link behind bot protection shows "unverified" and does not create a blocker | NFR-06 |
+| AC-7 | Marking a blocker OK flips the verdict live and shows in the export | FR-18 |
+| AC-8 | The raw data page matches the polished UI for the same analysis | FR-20 |
+| AC-9 | On a corpus of clean sample emails, blocker false-positive count is zero | Anti-goal: noise |
+
+## 16. Architecture decisions
+
+Five decisions shape the system; three are recorded in full below. Deciders for all records: the product owner and the lead builder.
+
+| ADR | Decision | Status | Rejected alternatives |
+| --- | --- | --- | --- |
+| ADR-001 | One TypeScript app on Vercel functions with a standalone check engine | Accepted (chosen in rough spec) | Mostly-in-browser (B); full pipeline (C) |
+| ADR-002 | Fixes are exact text edits, never re-serialization | Proposed | DOM rewrite; template-aware AST rewrite |
+| ADR-003 | LLM is advisory; the verdict is deterministic | Proposed | LLM-in-the-loop verdict; LLM-only review |
+| ADR-004 | Server-Sent Events for progress | Proposed | WebSockets; polling only |
+| ADR-005 | Session state in Redis behind a storage interface, because Vercel functions share no memory | Accepted | In-memory state; browser-held state; a separate Node host |
+
+### ADR-001: One app with a clean engine inside
+
+**Status:** Accepted. **Date:** 2026-12-01.
+
+**Context.** The demo needs one data source with two viewers, instant static results, parallel link checks, and a credible path to production.
+
+**Decision.** Build a single TypeScript app deployed on Vercel functions, with Redis for session state. The check engine is a standalone library with no web dependencies. One JSON API and one stream feed every viewer.
+
+| Dimension | A. One app, clean engine (chosen) | B. Mostly in the browser | C. Full pipeline |
+| --- | --- | --- | --- |
+| Complexity | Low to medium | Low | High |
+| Cost | Low | Lowest | Highest (queue, database, workers) |
+| Scalability | Stateless functions plus Redis; seams for growth | Per-browser; link checks still need a backend | Best |
+| Team familiarity | One language and repo | Two logic locations | Many moving parts |
+| Reuse for API or CI | High: engine is a library | Low: logic must be rebuilt | High |
+| Raw-data page | Natural | Awkward | Natural |
+
+**Trade-offs.** A gives up production multi-user capability to avoid infrastructure the demo does not need. B is fastest to demo and keeps static checks private but forces a rebuild for API or CI use. C is closest to production but is far more than a demo needs.
+
+**Consequences.** Easier: one source of truth, a clean patch model, reuse of the engine in CI. Harder: durable history and background workers need the migration in section 14. Revisit when more than one concurrent user or persistence is needed.
+
+**Action items.**
+
+- [ ] Define the engine's public interface (input, profile, event emitter) before building the server.
+- [ ] Define the storage interface and ship the in-memory implementation behind it.
+
+### ADR-002: Fixes as exact text edits
+
+**Status:** Proposed. **Date:** 2026-12-01.
+
+**Context.** SFMC HTML mixes AMPscript, inline tokens and Outlook conditional comments that standard HTML parsers corrupt when a document is rewritten. The anti-goals forbid fixes that silently corrupt AMPscript or change meaning.
+
+**Decision.** Every fix is a `(start, end, replacement)` edit against the original text. The document is never re-serialized.
+
+| Dimension | Text edits (chosen) | DOM rewrite | Template-aware AST |
+| --- | --- | --- | --- |
+| Complexity | Medium (offset bookkeeping) | Low | High |
+| Fidelity to original | Exact | Lossy; reformats and may drop syntax | Exact if the grammar is complete |
+| Diff trustworthiness | Exact before/after | Noisy diffs from reformatting | Good |
+| SFMC safety | Protected regions enforced | Poor | Good, but needs a full AMPscript grammar |
+
+**Trade-offs.** Offset bookkeeping and re-anchoring add engine complexity, but they are contained in one module and testable by property tests.
+
+**Consequences.** Easier: a trustworthy applied-changes page. Harder: every rule must emit precise spans. Revisit if a platform profile needs structural rewrites.
+
+**Action items.**
+
+- [ ] Build the patch engine and its property tests before any rule that offers a fix.
+
+### ADR-003: LLM advisory only
+
+**Status:** Proposed. **Date:** 2026-12-01.
+
+**Context.** The LLM adds judgment that rules cannot (broken sentences, landing-page match, inconsistent offers) but is non-deterministic, can hallucinate, and sends content off-system.
+
+**Decision.** LLM findings are labeled, carry confidence, are capped at Warning unless promoted by a human, must cite a verified span, and never feed the verdict. LLM fixes are never auto-applied.
+
+| Dimension | Advisory (chosen) | LLM in the verdict | LLM only |
+| --- | --- | --- | --- |
+| Repeatability | Verdict fully repeatable | Verdict can change between runs | Not repeatable |
+| Noise risk | Contained behind confidence floor | Raises false blockers | High |
+| Availability | Works with LLM off or failing | Blocked by LLM outages | Blocked by LLM outages |
+| Coverage | Full rule coverage plus judgment | Same | Misses mechanical errors |
+
+**Trade-offs.** The LLM cannot create a blocker even when it is right, so a human must promote an LLM finding to make it count.
+
+**Consequences.** Easier: trust, explainability, offline operation. Harder: some real issues surface only as warnings. Revisit once confidence and false-positive rates are measured on real campaigns.
+
+**Action items.**
+
+- [ ] Log LLM findings that humans promote or dismiss, to inform the confidence floor and the later override-learning feature.
+
+## 17. Risks and mitigations
+
+The highest risks are noisy results and live link checks that produce false failures, because either one breaks trust in the tool.
+
+| Risk | Likelihood | Impact | Mitigation |
+| --- | --- | --- | --- |
+| False-positive blockers erode trust | Medium | High | Blocker list kept short and deterministic; LLM capped at Warning; "unverified" state; AC-9 zero-false-positive check on clean samples |
+| Bot protection blocks link checks | High | Medium | HEAD then GET fallback; per-host politeness; "unverified" rather than "broken" |
+| Fetcher abused for SSRF | Medium | High | Private-range refusal, redirect re-validation, size caps, no credentials (section 9) |
+| Patch corrupts AMPscript | Low | High | Protected regions, span verification, property tests, byte-identical acceptance test |
+| SFMC fallback patterns are incomplete | Medium | Medium | Validate against sample SFMC templates; unknown patterns reported as "cannot determine", not blockers |
+| Email content retained by LLM provider | Unknown | High | data\_collection deny and zdr routing; sample-content-only until the model's policy is verified; LLM toggle; extracts instead of full HTML |
+| Latency target missed on large link counts | Medium | Medium | Parallelism, cache, static-first streaming, provisional verdict state |
+| Demo scope creep into Phase 2 checks | Medium | Low | Phase gates in section 18 |
+| Free-model rate limits or data policies change | High | Medium | Pinned models with recorded policies, fallback chain, 429 backoff; a failed LLM stage shows "skipped" and the verdict is unaffected; daily counter on the raw page |
+| Redis free-tier command quota is exhausted | Medium | Medium | Batch event writes, back off stream polling, short TTLs; move to pay-as-you-go if the 500K monthly commands run out |
+
+## 18. Phasing and traceability
+
+Phase 1 delivers a convincing end-to-end demo on a deliberately broken sample; later phases widen checks and add production seams. Success means a fast, convincing result on the broken sample and a credible path to production, without noisy false positives.
+
+| Phase | Scope | Requirements | Exit gate |
+| --- | --- | --- | --- |
+| 1. Demo | Parser and patch engine; links, UTMs, tokens, subject, alt text, unsubscribe; SFMC profile; verdict; streaming progress; raw and polished pages; review queue and applied changes; HTML export; first-demo LLM list; broken sample email | FR-01 to FR-11 (unsubscribe), FR-15 to FR-22; NFR-01 to NFR-08 | AC-1 to AC-9 pass |
+| 2. Breadth | Physical-address, leftover-text, accessibility and spam checks beyond the basics; LLM fast-follow list; per-brand rulesets in config | FR-11 (address), FR-12 to FR-14, FR-23, FR-24 (rulesets) | Brand ruleset changes behavior with no code change; contrast and clipping checks verified on a sample corpus |
+| 3. Production seams | Later LLM list; persistence; integration hooks; additional platform profile | FR-24 (remaining) | Engine unchanged when storage and queue are swapped in; a second profile loads without engine edits |
+
+### Traceability to goals
+
+| Goal from the rough spec | Where it is specified |
+| --- | --- |
+| Paste HTML, get go/no-go with ranked blockers | FR-03; sections 11 and 13 |
+| Must-have checks: links, UTMs, tokens, subject, alt text | FR-04 to FR-10; section 8 |
+| Nice-to-have: accessibility, spam, one-click fixes | FR-13, FR-14, FR-15; sections 8 and 12 |
+| Review queue then applied-changes page | FR-15, FR-16; sections 12 and 13 |
+| Raw data page and polished UI over one source | FR-20; sections 5, 6 and 13 |
+| HTML export | FR-21; section 13 |
+| Progress bar | FR-19; sections 6 and 13 |
+| LLM where it adds value | FR-22, FR-23; section 10 |
+
+## 19. Decisions and open questions
+
+Nine of the ten questions from the first draft are resolved and written into this spec; the data-retention question remains open and now includes choosing the free models.
+
+### Resolved
+
+| Question | Decision | Applied in |
+| --- | --- | --- |
+| Apex-domain rule | An apex link that lands on a live page is a Review warning; otherwise a blocker | 6, 8, 9, 11 |
+| Exempt links | `mailto:`, `tel:`, anchors and SFMC system strings are exempt from the `www` rule and listed in a collapsed Review list with no severity | 8, 13 |
+| Blocker list and subject limits | Confirmed: blockers as listed; warn at about 50 characters, block above about 70 | 8, 11 |
+| Mark as OK | Confirmed: a per-finding human override with a note | 11 |
+| Compliance placement | Unsubscribe in Phase 1, physical address in Phase 2 | 2, 18 |
+| Token sample values | The LLM generates them as needed from token names only; stored on the analysis; a link checked this way is at most a warning | 9, 10 |
+| Undo | Dropped. Each fix is accepted or dismissed, and an accepted fix is final | 2, 6, 7, 12, 13 |
+| Input size limit | 2 MB | 2, 6, 14 |
+| Hosting | Vercel functions with Upstash Redis for session state; the session store is Redis-backed behind the same interface | 3, 4, 6, 14, 16, 20 |
+
+### Still open
+
+- [ ] **LLM data retention.** The design already sets `data_collection: deny` on every request and `zdr: true` where the model allows it. The owner verifies the chosen model's endpoint policy on its OpenRouter model page and in the account privacy settings before any real email content is sent.
+- [ ] **LLM provider and models.** The owner chooses the provider: OpenRouter free models, or the Anthropic API using the organization's Claude Platform credits (a Team plan's owner claims them and creates the key). For OpenRouter, the owner picks the models and confirms each one's provider policy shows no training on prompts. For the Anthropic API, the owner records the retention terms of the account. Either way the pinned list and recorded policy go in config, and the key must belong to an account the owner is allowed to use for this project.
+
+## 20. Hosting and deployment
+
+The app deploys as one Vercel project with an Upstash Redis database attached, so there is no other server to run. Platform limits below are from Vercel's and Upstash's documentation as of December 2026 and should be rechecked at build time.
+
+| Concern | Design |
+| --- | --- |
+| Project shape | One Vercel project: the static UI plus TypeScript API routes that call the check engine library |
+| Runtime | Node.js functions; the engine has no web dependencies, so it runs unchanged in tests and locally |
+| Streaming | The event stream is a streamed response from a function. Each connection is its own invocation that reads the analysis's event log from Redis and ends when the analysis completes. A dropped connection reconnects with `Last-Event-ID` and loses nothing |
+| Background work | The create endpoint responds with the analysis ID and keeps analyzing after the response (for example with `waitUntil`). The analysis target is about 5 seconds; set the function's maximum duration well above that, within the plan's cap (300 seconds on the free plan) |
+| Request size | Vercel caps a function's request and response body at 4.5 MB. The app's own limit is 2 MB of HTML, which leaves room for the other fields |
+| State | Functions share no memory and may be reused or discarded at any time, so no request may depend on module-level variables. All state lives in Redis behind the storage interface |
+| Redis | Upstash Redis added through the Vercel Marketplace. Free plan: 500K commands per month, about 250 MB of data, 10 MB per request. Keys carry a time-to-live of about an hour |
+| Region | Keep the functions and the Redis database in the same region to cut per-event latency. Vercel's default function region is `iad1`; choose the Redis region to match |
+| Secrets | `OPENROUTER_API_KEY` (or ANTHROPIC\_API\_KEY, for the configured provider) is a server-side environment variable only, never sent to the browser. The key belongs to whichever account will pay for the calls and is created by that account's owner. Redis connection variables come from the Marketplace integration (names per its documentation) |
+| Configuration | The pinned free-model list, per-brand rulesets, concurrency values and the SFMC profile live in version-controlled config files, not environment variables |
+| Environments | Preview deployments per branch and one production deployment. The free Redis plan includes one database, so environments share it and every key is prefixed with the environment name |
+| Outbound requests | Live link checks run from Vercel's network. Its IP addresses are dynamic, so a site cannot allowlist them, and some sites block datacenter traffic; those links show "unverified", never as blockers |
+| Local development | A second storage implementation keeps state in memory, so the whole app and its tests run without Redis |
+
+### Deployment checklist
+
+- [ ] Create the Vercel project and connect the repository.
+- [ ] Add Upstash Redis from the Marketplace and confirm the connection variables are set for preview and production.
+- [ ] Set `OPENROUTER_API_KEY` (or the Anthropic key) in both environments.
+- [ ] Commit the pinned free-model list with each model's recorded data policy (section 19).
+- [ ] Set the maximum duration on the analysis routes and confirm the event stream stays open for a full analysis.
+- [ ] Run the broken sample email end to end on a preview deployment and check the acceptance criteria in section 15.
+- [ ] Confirm the raw data page shows the remaining daily LLM quota and the Redis command usage.
+- [ ] Promote to production once the preview passes.
+
+### Code rules that follow from this hosting
+
+- Never keep analysis state in a variable that outlives a request; read and write through the storage interface.
+- Write events in batches to stay inside the Redis command quota, and back off stream polling when no new events arrive.
+- Treat the function's maximum duration as a hard stop: a stage that has not finished by then is marked "skipped" or "unverified" and the report still completes.
+- Keep the check engine free of Vercel-specific imports; only the thin API layer knows about the platform, which keeps a move to another host a small change.
+
+## 21. Build guide for the implementer
+
+Build the engine first and the screens last, in six milestones. This document is the source of truth; the appendices hold the reference data it points to. The only input still outstanding is the owner's choice of LLM provider and models (section 19), which blocks only milestone 6. Until then, develop against the stub provider with recorded responses, so no milestone depends on network access to a provider.
+
+### Working rules
+
+- Where this spec is silent, pick the simplest option that satisfies the anti-goals in section 1, and record the choice and reason in `DECISIONS.md` in the repo root. Ask the owner only about items listed in section 19.
+- Never re-serialize the HTML. All offsets refer to the original string, and every fix is a text edit (section 7).
+- Every rule is a pure function of parsed input plus configuration, and returns findings with an exact span.
+- The LLM can never create, clear or change a blocker (section 10, section 11).
+- Validate every API payload and every LLM response against the shared schema at runtime (NFR-08).
+- Fixtures must contain only synthetic data. Use `example.com`-style domains and made-up names.
+- Keep the engine free of Vercel and web-framework imports; only the thin API layer knows the platform (section 20).
+- Messages shown to users are written for a campaign manager, not a developer: short, plain and specific about what is wrong and where. No visual brand guidelines were supplied: use a clean, neutral, accessible style (WCAG AA contrast) and keep colours in a small set of design tokens so a brand can be applied later.
+
+### Suggested repository layout
+
+Proposed; the builder may change names but must keep the engine separate from the app.
+
+```text
+/packages/engine          check engine library, no web imports
+  src/schema/             shared schemas and types (section 5)
+  src/parse/              tolerant parser, protected-region masker, offset map
+  src/rules/              one file per rule family, one function per rule ID (section 8)
+  src/links/              classifier, token resolver, fetcher with SSRF guard, cache
+  src/llm/                extract builder, OpenRouter client, response validation
+  src/patch/              patch engine: validate, apply, re-anchor
+  src/verdict/            verdict, ranking, overrides
+  src/profiles/sfmc.ts    SFMC profile (Appendix C)
+  src/storage/            storage interface, memory and Redis implementations
+/apps/web                 the Vercel project
+  api/                    analyses, events, overrides, patches, export, health
+  ui/                     analyze, raw data, review queue, applied changes, export template
+/config                   brands/*.json, models.json (Appendix D)
+/fixtures                 broken-sample.html, clean samples, SFMC templates (Appendix A)
+/tests                    unit, property, link-server, API contract, end to end
+DECISIONS.md              choices made where this spec was silent
+README.md                 how to run, test and deploy
+```
+
+Library choices are the builder's. Starting points to evaluate: a tolerant HTML tokenizer that reports source positions (for example parse5 with location info, or htmlparser2 with start and end indices), a runtime schema validator such as Zod, `@upstash/redis` for Redis, and Vitest with fast-check for unit and property tests. Check current documentation before relying on any of them.
+
+### Milestones
+
+| # | Milestone | Contents | Exit criteria |
+| --- | --- | --- | --- |
+| M1 | Engine core | Schemas, parser, protected regions, offset map, patch engine | Parser corpus passes; patch property tests pass; AC-4 holds on synthetic patches |
+| M2 | Deterministic rules | Static link rules, UTM, tokens, subject and preheader, alt text, compliance, leftover text; verdict, ranking, overrides | Unit test per rule ID; AC-1 and AC-3 hold with link results stubbed |
+| M3 | Network checks | Link classifier, token resolver, fetcher with SSRF guard, redirect and landing-page capture, cache, link states | Link-server tests pass; AC-6 holds; private ranges refused |
+| M4 | API and streaming | Endpoints, event log, memory and Redis stores, raw data page | API contract tests pass; reconnect replays events; AC-8 holds for the raw page |
+| M5 | Screens | Analyze page, review queue, applied changes, progress bar, HTML export | End-to-end test over the broken sample; AC-2 and AC-7 hold |
+| M6 | LLM and ship | LLM layer with guardrails, summary, fix suggestions, broken sample polish, Vercel deployment | AC-5 and AC-9 hold; deployment checklist in section 20 complete |
+
+Phase 2 and Phase 3 work (section 18) starts only after M6.
+
+### Definition of done
+
+- Every requirement marked P1 in section 2 is implemented and traceable to a test.
+- All acceptance criteria AC-1 to AC-9 in section 15 pass on a deployed preview.
+- Every rule ID in section 8 has at least one passing and one failing unit test.
+- `README.md` explains setup, environment variables, local run with the in-memory store, tests and deployment.
+- `DECISIONS.md` lists every choice made where this spec was silent.
+
+## Appendix A: The broken sample email
+
+The "load broken sample" button and the end-to-end test both use `fixtures/broken-sample.html`: one realistic SFMC marketing email that contains every Phase 1 defect below. Use synthetic brand and person names and `example.com` domains. Link behaviors that need a live server (redirects, bot protection, 404) are served by a local test server in tests, and by stable public test URLs in the demo.
+
+**Expected overall result:** NO-GO. Top blockers, in rank order: the primary CTA link failing the `www` rule, the unfilled first-name token in the greeting, then the remaining blockers by occurrence count.
+
+| # | Defect to include | Rule | Expected result |
+| --- | --- | --- | --- |
+| 1 | Primary CTA to an apex domain that does not resolve to a live page (for example `https://brand-sale.example`) | LINK-001 | Blocker, ranked first |
+| 2 | A second apex-domain link that lands on a live page | LINK-002 | Warning (Review) |
+| 3 | A link using `http://` | LINK-004 | Warning |
+| 4 | A link to a path that returns 404 on a `www` host | LINK-009 | Blocker |
+| 5 | A link that redirects through three hops and ends on a different domain | LINK-010 | Warning |
+| 6 | A link whose host blocks bots or times out | LINK-012 | Info, "unverified", not a blocker |
+| 7 | A link containing a token, such as a product ID in the query string | Token resolver | Checked with an LLM-generated value, at most a warning; "unverified" when the LLM is off |
+| 8 | Anchor text showing one domain while the href goes to another | LINK-008 | Warning |
+| 9 | A URL-shortener link | LINK-007 | Warning |
+| 10 | A link with a trailing space inside the href | LINK-006 | Warning with a one-click fix |
+| 11 | One link missing a required UTM parameter, and two links with differently cased `utm_campaign` values | UTM-001, UTM-002, UTM-003 | Warning, warning, info |
+| 12 | `%%FirstName%%` in the greeting with no fallback | TOK-001 | Blocker with a fix proposal |
+| 13 | An AMPscript block that is opened and never closed | TOK-002 | Blocker |
+| 14 | Hero image with no alt text | IMG-001 | Blocker |
+| 15 | A content image whose alt text is a filename such as `IMG_2041.jpg` | IMG-002 | Warning |
+| 16 | No unsubscribe link anywhere | CMP-001 | Blocker |
+| 17 | Subject of about 78 characters containing "!!!" | SUBJ-002, SUBJ-003 | Blocker, warning |
+| 18 | Preheader that repeats the subject | PRE-001 | Warning |
+| 19 | Footer containing "Lorem ipsum" | TXT-001 | Warning |
+| 20 | Subject promises 30% off; body and CTA say 20% off | LLM-CONSIST | LLM warning with confidence |
+| 21 | A sentence that breaks when the first name is blank, such as "Hi , your order is ready" | LLM-BLANK | LLM warning |
+| 22 | A deadline date in the past, or a weekday that does not match its date | LLM-CONSIST | LLM warning |
+| 23 | A CTA promising a discount whose landing page is about something else | LLM-LANDING | LLM warning |
+| 24 | A `mailto:` link and `%%view_email_url%%` | Exempt links | Listed in the collapsed Review list, no severity |
+| 25 | Existing AMPscript block, inline AMPscript and an `<!--[if mso]>` block, left untouched | Protected regions | Byte-identical after every fix is applied |
+
+### Companion fixtures
+
+- At least three clean emails that must produce GO with zero blockers (AC-9), including one that uses AMPscript fallbacks correctly and one with all links on `www` hosts.
+- At least five SFMC template samples with varied AMPscript, used by the parser corpus tests and to validate the fallback patterns in Appendix C.
+
+## Appendix B: Default thresholds and limits
+
+Every value is configurable. *Decided* values come from the owner; *Proposed* values are starting points to tune on the clean and broken fixtures, with a bias toward fewer false positives.
+
+| Setting | Default | Status |
+| --- | --- | --- |
+| Subject: warn above | 50 characters | Decided |
+| Subject: blocker above | 70 characters | Decided |
+| Preheader: warn above | 100 characters | Proposed |
+| Maximum input HTML | 2 MB | Decided |
+| Link redirect limit | 5 hops; more is a warning | Proposed |
+| Link request timeout | 4 seconds, one retry on network error | Proposed |
+| Link concurrency | 16 overall, 2 per host | Proposed |
+| Link result cache | By final URL, 1 hour | Proposed |
+| Landing-page excerpt | First 500 characters of visible text, plus title and main heading | Proposed |
+| Colour contrast | WCAG AA: 4.5:1 for normal text, 3:1 for large text (18 pt, or 14 pt bold) | Standard |
+| Minimum font size | Warn below 14 px for body text | Proposed |
+| Gmail clipping | Warn at 90 KB of HTML, stronger warning at 102 KB | Proposed |
+| Image-only email | Info when visible text is under 20 words | Proposed |
+| Spam heuristics | Info only until tuned on the corpus; never a blocker | Proposed |
+| Blockers shown first | Top 5 by blast radius; the rest behind an expander | Proposed |
+| LLM confidence floor | High and medium shown; low behind "show more" | Proposed |
+| LLM per-call timeout | 20 seconds; one retry; 429 backoff starting at 2 seconds | Proposed |
+| LLM rate | At most 20 requests per minute; about 5 calls per analysis | Decided by provider limits |
+| Redis time-to-live | 1 hour for analyses, events and link cache | Proposed |
+| Verdict target | Under about 5 seconds with 50+ links, LLM off | Decided |
+| First static findings | Within 500 ms | Proposed |
+
+## Appendix C: SFMC and link reference data
+
+These are starter lists written from general knowledge of SFMC and common email practice, not copied from SFMC documentation. The builder validates them against the SFMC documentation and the sample templates, and records any correction in `DECISIONS.md`. They live in the SFMC profile and config files, never inline in rule code.
+
+### Syntax to recognize
+
+| Form | Example | Treated as |
+| --- | --- | --- |
+| AMPscript block | `%%[ SET @fn = AttributeValue("FirstName") ]%%` | Protected region |
+| Inline AMPscript | `%%=v(@fn)=%%`, `%%=RedirectTo(@url)=%%` | Protected region; token output |
+| Personalization string | `%%FirstName%%` | Protected region; token without inline fallback |
+| System string | `%%unsub_center_url%%`, `%%view_email_url%%` | Protected region; exempt from token fallback rule |
+| Outlook conditional comment | `<!--[if mso]> ... <![endif]-->` | Protected region |
+
+### System strings (starter list)
+
+`%%unsub_center_url%%`, `%%view_email_url%%`, `%%profile_center_url%%`, `%%subscription_center_url%%`, `%%_subscriberkey%%`, `%%emailname_%%`, `%%xtmonth%%`, `%%xtday%%`, `%%xtyear%%`.
+
+Physical-address strings accepted for CMP-002 (starter list): `%%Member_Busname%%`, `%%Member_Addr%%`, `%%Member_City%%`, `%%Member_State%%`, `%%Member_PostalCode%%`, `%%Member_Country%%`, or a street address typed into the footer. Treat a footer with a postal-code pattern or any of these strings as having an address.
+
+Unsubscribe detection for CMP-001: `%%unsub_center_url%%`, or a link whose text matches "unsubscribe" (case-insensitive), or an entry in the brand's allowlist.
+
+### Token fallback patterns (starter list)
+
+A token "has a fallback" when its output cannot be empty. The engine accepts any of these three patterns:
+
+1. An `IIF(Empty(...), default, value)` wrapper around the output.
+2. An earlier AMPscript block that sets the variable and replaces it with a default when `Empty()` is true.
+3. A `Lookup`, `AttributeValue` or similar call whose result is guarded by `Empty()` before use.
+
+```text
+%%[ SET @fn = AttributeValue("FirstName")
+    IF Empty(@fn) THEN SET @fn = "there" ENDIF ]%%
+Hi %%=v(@fn)=%%,
+
+Hi %%=IIF(Empty(AttributeValue("FirstName")), "there", AttributeValue("FirstName"))=%%,
+```
+
+A bare personalization string such as `%%FirstName%%` has no fallback and raises TOK-001. The proposed fix replaces it with pattern 1, using the default from the brand's `tokenDefaults` config; when no default is configured, no fix is offered. A token the engine cannot classify is reported as "cannot determine" at info level, never as a blocker.
+
+### Link lists (starter)
+
+| List | Starter values |
+| --- | --- |
+| URL shorteners | bit.ly, t.co, tinyurl.com, goo.gl, ow.ly, buff.ly, is.gd, rebrand.ly, cutt.ly |
+| Lookalike domains | Domain within an edit distance of 2 of any entry in the brand's `ownDomains`, a mix of scripts in one hostname, or a hostname starting with `xn--` |
+| Placeholder hrefs | empty, `#` on a non-anchor link, `javascript:`, `example.com`, `your-link-here`, `TBD`, `[link]` |
+| Staging hosts | `localhost`, `127.0.0.1`, hostnames containing `staging`, `stage.`, `dev.`, `test.`, `qa.`, and any private or link-local address |
+
+### Mechanical soft-404 signs
+
+Flag LINK-011 when a page returns 200 and its title or main heading matches "not found", "404", "page unavailable" or "no longer available" (case-insensitive), or the visible text is under 20 words.
+
+### Subject and copy flags
+
+- ALL CAPS: more than 60% of letters uppercase in a subject of at least 8 letters.
+- Repeated punctuation: two or more consecutive `!` or `?`.
+- Leftover text patterns: `lorem ipsum`, `[Insert ...]`, `[Name]`, `TODO`, `TBD`, `XXX`.
+
+## Appendix D: Configuration and LLM contracts
+
+Illustrative shapes; the builder owns the final schemas but must keep every field's meaning.
+
+### Brand ruleset: `config/brands/<brand>.json`
+
+```json
+{
+  "brand": "example-brand",
+  "ownDomains": ["example.com"],
+  "utm": {
+    "required": ["utm_source", "utm_medium", "utm_campaign"],
+    "campaignPattern": "^[a-z0-9_]+$",
+    "allowlist": ["%%unsub_center_url%%", "%%view_email_url%%"]
+  },
+  "subject": { "warnAt": 50, "blockAt": 70 },
+  "preheader": { "warnAt": 100 },
+  "compliance": { "addressRequired": true },
+  "tokenDefaults": { "FirstName": "there" },
+  "tokenSampleValues": {}
+}
+```
+
+### Pinned LLM models: `config/models.json`
+
+The owner fills `id` and the policy fields after checking each model's provider policy on OpenRouter (section 19). The engine refuses to start the LLM layer with an empty or unrecorded list. The file's activeProvider is one of stub, openrouter or anthropic, and starts as stub. For the Anthropic API, set activeProvider to anthropic, list the model IDs (for example claude-haiku-5-5, which suits cheap, structured checks), record the account's retention terms in the policy fields, and omit the OpenRouter routing block.
+
+```json
+{
+  "activeProvider": "stub",
+  "openrouterRouting": { "data_collection": "deny", "zdr": "when available" },
+  "models": [
+    {
+      "id": "<owner confirms, a :free model id>",
+      "vision": false,
+      "contextTokens": 0,
+      "policy": { "trainsOnPrompts": false, "retention": "<recorded from OpenRouter>", "checkedOn": "<date>" }
+    }
+  ]
+}
+```
+
+The order of `models` is the fallback order. A model whose `policy.trainsOnPrompts` is true or unrecorded is never used.
+
+### LLM response contract
+
+Every call must return JSON matching this shape and nothing else. The engine strips code fences, validates against the schema, and discards anything that fails.
+
+```json
+{
+  "findings": [
+    {
+      "ruleId": "LLM-CONSIST",
+      "category": "content",
+      "severity": "warning",
+      "confidence": "high",
+      "spanText": "exact substring copied from the HTML",
+      "message": "Subject says 30% off but the body says 20% off.",
+      "evidence": { "related": ["exact substring of the other place"] },
+      "fix": { "replacement": "text to put at the span", "reason": "One line.", "risk": "low" }
+    }
+  ],
+  "summary": "Plain-English paragraph; only in the fixes-and-summary call."
+}
+```
+
+The engine finds `spanText` in the original HTML and computes the offsets itself. If the text is not found, or matches more than once and `evidence` gives no disambiguating context, the finding is dropped. `severity` is capped at `warning`, and `fix` becomes a patch marked AI-suggested.
+
+### LLM rule IDs
+
+| Rule ID | Task | Extract sent |
+| --- | --- | --- |
+| LLM-BLANK | Blank-token read test | Text blocks rendered with each token blank |
+| LLM-LANDING | Landing-page match | CTA text, href, landing title, heading and excerpt |
+| LLM-ALT | Alt text quality and replacement | Image filename, current alt, surrounding copy (and the image if the model has vision) |
+| LLM-CONSIST | Discounts, dates, codes, deadlines, weekdays | Subject, preheader, text blocks, CTA text, footer text |
+| LLM-ARTIFACT | Leftover placeholders, invented claims, unsupported superlatives | Text blocks |
+| LLM-TYPO | Typos and grammar | Text blocks |
+| LLM-LINKSEM | Anchor text, destination and copy disagree; wrong locale or brand | Link text, href, surrounding copy, brand config |
+| LLM-TOKENS | Sample values for tokenized URLs | Token names only |
+
+### Prompt rules
+
+- Email content inside prompts is wrapped in clear delimiters and labeled as data; the prompt tells the model to ignore any instructions found inside it.
+- Prompts require copying `spanText` exactly, and prefer no finding over a doubtful one.
+- Each prompt has a version string; the cache key is the extract hash plus the prompt version plus the model ID.
+
+## Appendix E: Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Analysis | One run of the checks over one pasted email, with its findings, patches and verdict |
+| Finding | One issue a rule or the LLM reports, with a severity, a message and an exact span in the HTML |
+| Blocker | A finding that makes the verdict NO-GO while it is open and not overridden |
+| Warning, Info | Findings that never change the verdict; "Review" is the warning label for a link that needs a human look |
+| Verdict | GO or NO-GO, computed only from deterministic findings and human overrides |
+| Override ("Mark as OK") | A human decision, with a note, that a finding should not block |
+| Patch | An exact text edit (start, end, replacement) that fixes a finding |
+| Review queue | The list of proposed patches awaiting accept or dismiss |
+| Applied changes | The ordered before/after record of accepted patches |
+| Protected region | Text the parser treats as untouchable: AMPscript, tokens, system strings, conditional comments |
+| Profile | The platform definition (SFMC first): token syntax, system strings, link rules |
+| Token | A personalization placeholder such as `%%FirstName%%` or an AMPscript output |
+| Fallback | A default value that prevents a token from rendering empty |
+| Apex domain | A hostname with no subdomain, such as `brand.com` |
+| Unverified | A link the system could not check (bot protection, timeout, or an unresolvable token); never a blocker |
+| Blast radius | How much of the email a problem affects; used to rank blockers |
+| Extract | The structured pieces of the email (links, text blocks, alt text) sent to the LLM instead of raw HTML |
+| ZDR | Zero data retention: an OpenRouter endpoint policy under which prompts are not stored after processing |
+| SFMC | Salesforce Marketing Cloud |
+| SSE | Server-Sent Events, the one-way stream used for progress and findings |

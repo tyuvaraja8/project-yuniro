@@ -1,0 +1,17 @@
+# deps / build
+node_modules/
+dist/
+coverage/
+.vite/
+*.log
+
+# secrets and personal config (never commit)
+.env
+.env.local
+.env.*.local
+CLAUDE.local.md
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+.idea/
