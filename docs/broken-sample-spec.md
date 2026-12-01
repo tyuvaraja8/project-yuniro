@@ -23,7 +23,7 @@ Brand: use a fake brand domain you control or a reserved domain. Use `example.co
 | 15 | No unsubscribe link | missing unsubscribe | blocker |
 | 16 | Content image with no alt | missing alt | blocker |
 | 17 | Image with alt `IMG_20260401_1234.jpg` | junk alt | warning |
-| 18 | Subject: `HUGE SALE!!! %%FirstName%% don't miss the biggest savings of the entire season ever` | over ~70 chars (blocker), ALL CAPS, `!!!`, token in subject | blocker + warnings |
+| 18 | Subject: `HUGE SALE!!! %%FirstName%% don't miss the biggest savings of the entire season ever` | over ~70 chars (blocker), `!!!`, token in subject (NOT flagged as ALL CAPS: only about 15% of its letters are uppercase and SPEC Appendix C requires over 60%) | blocker + warnings |
 | 19 | Preheader identical to the subject start | repeats subject | warning |
 | 20 | `Lorem ipsum`, `[Insert offer here]`, `TODO` in body | leftover text | warning |
 | 21 | A link that redirects through 3+ hops and one that downgrades https -> http | redirect warning, downgrade | warning |

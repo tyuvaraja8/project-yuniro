@@ -60,7 +60,13 @@ function pointsAt(html: string, f: Finding, text: string): boolean {
     const ev = typeof f.evidence?.text === "string" ? f.evidence.text : "";
     return field ? ev.includes(text) : true;
   }
-  return occurrences(html, text).some(([s, e]) => f.span.start < e && s < f.span.end);
+  // the span must sit inside an occurrence of the text, or contain it without being a much
+  // larger region (a whole table or a neighbouring link must not satisfy the expectation)
+  return occurrences(html, text).some(
+    ([os, oe]) =>
+      (f.span.start >= os && f.span.end <= oe) ||
+      (f.span.start <= os && f.span.end >= oe && f.span.end - f.span.start <= oe - os + 400),
+  );
 }
 
 describe("broken sample (AC-1, AC-3)", () => {
@@ -93,7 +99,6 @@ describe("broken sample (AC-1, AC-3)", () => {
         if (
           nf.ruleIds.includes(f.ruleId) &&
           pointsAt(fx.html, f, nf.spanText) &&
-          f.evidence?.field === undefined &&
           f.evidence?.reason !== "missing"
         )
           wrong.push(`${f.ruleId} on ${nf.spanText}`);
@@ -111,7 +116,7 @@ describe("broken sample (AC-1, AC-3)", () => {
     expect(top[1]![0]).toBe("TOK-001");
   });
 
-  it("lists exactly the blockers the catalog allows and never an LLM or unverified blocker", () => {
+  it("only raises blockers from the catalog's blocker rules (a subset check)", () => {
     const ids = new Set(report.ranked.map((r) => r.finding.ruleId));
     for (const id of ids) {
       expect([
@@ -136,6 +141,16 @@ describe("broken sample (AC-1, AC-3)", () => {
       const text = html.slice(f.span.start, f.span.end);
       expect(text).not.toContain("members-only");
       expect(text).not.toContain("ProductID");
+    }
+    // and they ARE reported, as unverified info, so the test cannot pass by emitting nothing
+    for (const needle of ["members-only", "ProductID"]) {
+      const hit = report.findings.find(
+        (f) =>
+          f.ruleId === "LINK-012" &&
+          f.severity === "info" &&
+          html.slice(f.span.start, f.span.end).includes(needle),
+      );
+      expect(hit, needle).toBeDefined();
     }
   });
 
@@ -166,21 +181,44 @@ describe("broken sample (AC-1, AC-3)", () => {
       report.patches.map((p) => p.id),
     );
     expect(applied.rejected).toEqual([]);
+
+    // independent golden: splice every patch by hand, highest offset first
+    let golden = fx.html;
+    for (const p of [...report.patches].sort((x, y) => y.start - x.start)) {
+      golden = golden.slice(0, p.start) + p.replacement + golden.slice(p.end);
+    }
+    expect(applied.state.current).toBe(golden);
+
+    // protected text occurs exactly as often after the fixes as before
+    const protectedText = [
+      ...fx.html.matchAll(
+        /%%\[[\s\S]*?\]%%|%%=[\s\S]*?=%%|%%view_email_url%%|<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g,
+      ),
+    ].map((m) => m[0]);
+    expect(protectedText.length).toBeGreaterThan(3);
+    for (const t of new Set(protectedText)) {
+      expect(golden.split(t).length - 1, t).toBe(fx.html.split(t).length - 1);
+    }
+
     const after = analyze(
       { html: fx.html, brand, links: fx.links, subject: fx.subject!, preheader: fx.preheader! },
       { state: applied.state, previousFindings: report.findings },
     );
-    const out = after.currentHtml;
-    const protectedText = [
-      ...fx.html.matchAll(
-        /%%\[[^\]]*\]%%|%%=[^=]*(?:=[^%][^=]*)*=%%|%%view_email_url%%|<!--\[if mso\]>[\s\S]*?<!\[endif\]-->/g,
-      ),
-    ].map((m) => m[0]);
-    expect(protectedText.length).toBeGreaterThan(3);
-    for (const t of protectedText) {
-      expect(out.split(t).length - 1, t).toBeGreaterThanOrEqual(1);
+    // blockers that no fix addresses survive the re-run (a fix elsewhere must not clear them)
+    const left = new Set(
+      after.findings.filter((f) => f.severity === "blocker").map((f) => f.ruleId),
+    );
+    for (const id of [
+      "LINK-009",
+      "LINK-003",
+      "LINK-005",
+      "TOK-002",
+      "CMP-001",
+      "IMG-001",
+      "SUBJ-002",
+    ]) {
+      expect(left.has(id), id).toBe(true);
     }
-    // the verdict recomputed on the fixed text still reflects the blockers no fix addresses
     expect(after.verdict.result).toBe("no-go");
     expect(after.resolved.length).toBeGreaterThan(0);
   });

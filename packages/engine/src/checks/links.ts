@@ -6,6 +6,7 @@ import {
   isApexHost,
   isIpv4,
   isPrivateOrInternalHost,
+  parseHttpUrl,
   registrableDomain,
 } from "./url.js";
 
@@ -20,9 +21,17 @@ const MIN_LOOKALIKE_LENGTH = 7;
 
 const valueSpan = (i: LinkInfo) => ({ start: i.start, end: i.end });
 
+/**
+ * Staging-style names count only on subdomain labels (`qa.example.com`), never on the registrable
+ * domain or the TLD, so real sites like dev.to, brandco.dev or qa.com are not blocked. The word
+ * "staging" anywhere in a name below the TLD is still caught (`www.staging-example.com`).
+ */
 function isStagingHost(host: string, labelsToMatch: readonly string[]): boolean {
   const labels = host.split(".");
-  return labels.some((l) => labelsToMatch.includes(l) || l.includes("staging"));
+  const registrable = registrableDomain(host).split(".").length;
+  const subdomains = labels.slice(0, Math.max(0, labels.length - registrable));
+  if (subdomains.some((l) => labelsToMatch.includes(l))) return true;
+  return labels.slice(0, -1).some((l) => l.includes("staging"));
 }
 
 export function isInternal(ctx: CheckContext, i: LinkInfo): boolean {
@@ -234,7 +243,12 @@ export const wwwRuleCheck: Check = {
             "LINK-001",
             valueSpan(i),
             `This link uses ${u.host} without www and the page does not load. Use the https://www. address.`,
-            { evidence: { host: u.host, status: r.status ?? null }, fixes },
+            {
+              // a link checked with a generated sample value is at most a warning
+              severity: i.tokenized ? "warning" : "blocker",
+              evidence: { host: u.host, status: r.status ?? null, sampled: i.tokenized },
+              fixes,
+            },
           ),
         ];
       }
@@ -319,19 +333,29 @@ export const liveResultCheck: Check = {
         if (r.domainChanged) reasons.push("it ends up on a different domain");
         if (r.httpsDowngrade) reasons.push("it ends on an insecure http page");
         if (reasons.length > 0) {
+          const u2 = r.resolvedUrl ? parseHttpUrl(r.resolvedUrl) : null;
+          const uo = i.url!;
+          const keep =
+            uo.query !== null || uo.hash !== null
+              ? i.effective.slice(uo.query !== null ? uo.queryStart - 1 : uo.hashStart - 1)
+              : "";
+          const rebuilt =
+            u2 && r.resolvedUrl ? r.resolvedUrl.replace(/[?#][\s\S]*$/, "") + keep : undefined;
           const safe =
             !r.domainChanged &&
             !r.httpsDowngrade &&
-            r.resolvedUrl !== undefined &&
-            r.resolvedUrl.startsWith("https://") &&
-            !i.tokenized;
+            u2 !== null &&
+            u2.scheme === "https" &&
+            !i.tokenized &&
+            rebuilt !== undefined &&
+            !/["'<>\s]/.test(rebuilt);
           const fixes: FixDraft[] = safe
             ? [
                 {
-                  start: i.link.href.valueStart,
-                  end: i.link.href.valueEnd,
-                  replacement: r.resolvedUrl as string,
-                  reason: "Link straight to the final page.",
+                  start: i.start,
+                  end: i.end,
+                  replacement: rebuilt as string,
+                  reason: "Link straight to the final page (your tracking parameters are kept).",
                   risk: "medium",
                 },
               ]

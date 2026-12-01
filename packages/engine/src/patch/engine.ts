@@ -216,15 +216,25 @@ export function originalToCurrent(
 
 /**
  * Map an offset in the current text back to the original. Returns null when the offset falls
- * strictly inside text an applied patch inserted.
+ * strictly inside text an applied patch inserted. At a pure deletion the current offset stands for
+ * both sides of the deleted text: `edge: "start"` (a span start, the default) maps past it and
+ * `edge: "end"` (a span end) maps to before it.
  */
-export function currentToOriginal(state: PatchState, offset: number): number | null {
+export function currentToOriginal(
+  state: PatchState,
+  offset: number,
+  edge: "start" | "end" = "start",
+): number | null {
   const ordered = [...state.applied].sort((a, b) => a.start - b.start || a.end - b.end);
   let shift = 0;
   for (const e of ordered) {
     const curStart = e.start + shift;
     const curEnd = curStart + e.replacement.length;
-    if (offset <= curStart) return offset - shift;
+    if (offset <= curStart) {
+      if (offset === curStart && e.replacement === "" && e.end > e.start && edge === "start")
+        return e.end;
+      return offset - shift;
+    }
     if (offset < curEnd) return null;
     shift += e.replacement.length - (e.end - e.start);
   }

@@ -6,10 +6,11 @@ import type { Check, CheckContext, Proposal } from "./types.js";
 
 export interface RunOptions {
   /**
-   * Map a span in the text being checked back to ORIGINAL coordinates for finding ids, so ids
-   * (and therefore overrides) survive fixes applied elsewhere. Defaults to the identity.
+   * Map a span in the text being checked back to ORIGINAL coordinates and return the original
+   * text there, so finding ids (and therefore overrides) survive fixes applied inside or beside
+   * the span. Defaults to the identity on the checked text.
    */
-  idSpan?: (span: Span) => Span;
+  anchor?: (span: Span) => { span: Span; text: string };
 }
 
 export interface RunResult {
@@ -27,7 +28,6 @@ export function runChecks(
   options: RunOptions = {},
 ): RunResult {
   const html = ctx.doc.html;
-  const idSpan = options.idSpan ?? ((s: Span) => s);
   const proposals: Proposal[] = [];
   const failed: Finding[] = [];
 
@@ -69,9 +69,12 @@ export function runChecks(
 
   for (const { p } of ordered) {
     const info = RULE_CATALOG[p.ruleId];
-    const original = idSpan(p.span);
+    const anchored = options.anchor?.(p.span);
+    const original = anchored?.span ?? p.span;
     const text =
-      typeof p.evidence?.text === "string" ? p.evidence.text : html.slice(p.span.start, p.span.end);
+      typeof p.evidence?.text === "string"
+        ? p.evidence.text
+        : (anchored?.text ?? html.slice(p.span.start, p.span.end));
     const base = stableId(p.ruleId, original.start, original.end, text);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);

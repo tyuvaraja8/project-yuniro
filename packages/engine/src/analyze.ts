@@ -1,6 +1,7 @@
 import { allChecks } from "./checks/index.js";
+import type { CheckContext } from "./checks/types.js";
 import { linkInfos } from "./checks/linkinfo.js";
-import { runChecks } from "./checks/run.js";
+import { runChecks, type RunOptions } from "./checks/run.js";
 import { defaultBrand, type BrandConfig } from "./config/brand.js";
 import { parse, type ParseIssue } from "./parser/parse.js";
 import { createPatchState, currentToOriginal, type PatchState } from "./patch/engine.js";
@@ -67,7 +68,7 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   const checked = options.state ? options.state.current : input.html;
   const doc = parse(checked, profile);
 
-  const ctx = {
+  const ctx: CheckContext = {
     doc,
     profile,
     brand,
@@ -76,15 +77,34 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
     links: new Map((input.links ?? []).map((l) => [l.url, l])),
   };
 
-  // Finding ids use ORIGINAL coordinates so overrides survive fixes applied elsewhere.
+  // Finding ids use the ORIGINAL coordinates and the ORIGINAL text, so overrides survive fixes
+  // applied elsewhere, and also fixes that land inside or beside a finding's span.
   const state0 = options.state;
-  const idSpan = state0
-    ? (s: Span): Span => ({
-        start: currentToOriginal(state0, s.start) ?? s.start,
-        end: currentToOriginal(state0, s.end) ?? s.end,
-      })
-    : undefined;
-  const run = runChecks(ctx, allChecks, idSpan ? { idSpan } : {});
+  let anchor: RunOptions["anchor"];
+  if (state0) {
+    anchor = (span: Span) => {
+      const start = currentToOriginal(state0, span.start, "start");
+      const end = currentToOriginal(state0, span.end, "end");
+      if (start !== null && end !== null && end >= start) {
+        return { span: { start, end }, text: state0.original.slice(start, end) };
+      }
+      return { span, text: checked.slice(span.start, span.end) };
+    };
+    // results belong to the URLs that were checked: remember each link's original URL
+    const originalDoc = parse(state0.original, profile);
+    const originalCtx = { ...ctx, doc: originalDoc };
+    const byOriginalStart = new Map(
+      linkInfos(originalCtx).map((i) => [i.link.href.valueStart, i.effective]),
+    );
+    const keys = new Map<number, string>();
+    for (const l of doc.links) {
+      const at = currentToOriginal(state0, l.href.valueStart, "start");
+      const key = at === null ? undefined : byOriginalStart.get(at);
+      if (key !== undefined) keys.set(l.href.valueStart, key);
+    }
+    ctx.originalLinkKeys = keys;
+  }
+  const run = runChecks(ctx, allChecks, anchor ? { anchor } : {});
 
   // Patches: first run creates the state; later runs keep every existing patch (so dismissed
   // stays dismissed) and add fresh proposals that map back to the original text.
@@ -135,7 +155,10 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
     patchIds: f.patchIds.filter((id) => known.has(id)),
   }));
   const findings = applyOverrides(withPatches, overrides);
-  const verdict = computeVerdict(findings, overrides);
+  const notProvided: Array<"subject" | "preheader"> = [];
+  if (blank(input.subject)) notProvided.push("subject");
+  if (blank(input.preheader)) notProvided.push("preheader");
+  const verdict = computeVerdict(findings, overrides, { notProvided });
 
   const now = new Set(findings.map((f) => f.id));
   const resolved = (options.previousFindings ?? [])
@@ -150,10 +173,6 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
       text: i.link.text,
       span: { start: i.link.start, end: i.link.end },
     }));
-
-  const notProvided: Array<"subject" | "preheader"> = [];
-  if (blank(input.subject)) notProvided.push("subject");
-  if (blank(input.preheader)) notProvided.push("preheader");
 
   return {
     findings,

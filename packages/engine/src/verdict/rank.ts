@@ -46,7 +46,7 @@ function isButtonLike(doc: ParsedDocument, link: LinkNode): boolean {
     if (t.name !== "td" || t.closeEnd === undefined) return false;
     if (t.start > link.start || t.closeEnd < link.end) return false;
     const s = styleMap(t);
-    const bg = getAttr(t, "bgcolor") || s.has("background") || s.has("background-color");
+    const bg = !!getAttr(t, "bgcolor")?.value || s.has("background") || s.has("background-color");
     if (!bg) return false;
     const text = doc.textBlocks
       .filter((b) => b.start >= t.end && b.end <= (t.closeStart ?? t.end))
@@ -80,7 +80,17 @@ export function rankBlockers(findings: readonly Finding[], doc: ParsedDocument):
   const cta = primaryCta(doc);
   const bodyStart = doc.tags.find((t) => t.name === "body")?.end ?? 0;
   const topBlocks = doc.textBlocks
-    .filter((b) => b.start >= bodyStart)
+    .filter(
+      (b) =>
+        b.start >= bodyStart &&
+        !doc.tags.some(
+          (t) =>
+            t.name === "title" &&
+            t.closeStart !== undefined &&
+            b.start >= t.end &&
+            b.end <= t.closeStart,
+        ),
+    )
     .slice(0, NEAR_TOP_TEXT_BLOCKS);
   const counts = new Map<string, number>();
   for (const f of blockers) counts.set(f.ruleId, (counts.get(f.ruleId) ?? 0) + 1);

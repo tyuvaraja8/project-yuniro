@@ -6,6 +6,20 @@ import { parseHttpUrl, type ParsedUrl } from "./url.js";
 
 const UNRESOLVED = "\u0000";
 
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#x27;": "'",
+};
+
+/** The URL as a browser sees it: HTML entities in the href decoded. Link results use this key. */
+export function decodeEntities(s: string): string {
+  return s.replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, (m) => ENTITIES[m.toLowerCase()] ?? m);
+}
+
 export type LinkKind = "exempt" | "anchor" | "placeholder" | "http" | "other";
 
 /** Everything the link and UTM rules need to know about one `<a href>`. */
@@ -100,7 +114,28 @@ export function linkInfos(ctx: CheckContext): LinkInfo[] {
 
     const url = kind === "other" ? parseHttpUrl(effective) : null;
     if (kind === "other" && url) kind = "http";
-    const result = ctx.links.get(effective) ?? ctx.links.get(trimmed);
+    const decoded = decodeEntities(effective);
+    let result =
+      ctx.links.get(decoded) ??
+      ctx.links.get(effective) ??
+      ctx.links.get(decodeEntities(trimmed)) ??
+      ctx.links.get(trimmed);
+    if (!result && url) {
+      // After fixes the href text may differ from the one that was checked. Keep the original
+      // result only when the destination (scheme, host, path) is unchanged, so a fix that only
+      // touched the query string or whitespace never makes a broken link look unchecked.
+      const key = ctx.originalLinkKeys?.get(link.href.valueStart);
+      const original = key !== undefined ? parseHttpUrl(decodeEntities(key)) : null;
+      if (
+        key !== undefined &&
+        original &&
+        original.scheme === url.scheme &&
+        original.host === url.host &&
+        original.path === url.path
+      ) {
+        result = ctx.links.get(decodeEntities(key)) ?? ctx.links.get(key);
+      }
+    }
     return {
       link,
       kind,

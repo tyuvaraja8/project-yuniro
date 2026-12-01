@@ -21,22 +21,30 @@ interface Param {
   valueEnd: number;
 }
 
+const SEPARATOR = /&(?:amp;)?/gi;
+
+/** Query parameters with offsets inside `effective`; both `&` and `&amp;` separate pairs. */
 function paramsOf(i: LinkInfo): Param[] {
   const u = i.url;
   if (!u || u.query === null) return [];
   const out: Param[] = [];
-  let pos = u.queryStart;
-  for (const pair of u.query.split("&")) {
+  const bounds: Array<[number, number]> = [];
+  let last = 0;
+  for (const m of u.query.matchAll(SEPARATOR)) {
+    bounds.push([last, m.index ?? 0]);
+    last = (m.index ?? 0) + m[0].length;
+  }
+  bounds.push([last, u.query.length]);
+  for (const [s, e] of bounds) {
+    const pair = u.query.slice(s, e);
     const eq = pair.indexOf("=");
-    if (eq >= 0) {
-      out.push({
-        name: pair.slice(0, eq).toLowerCase(),
-        value: pair.slice(eq + 1),
-        valueStart: pos + eq + 1,
-        valueEnd: pos + pair.length,
-      });
-    }
-    pos += pair.length + 1;
+    if (eq < 0) continue;
+    out.push({
+      name: pair.slice(0, eq).toLowerCase(),
+      value: pair.slice(eq + 1),
+      valueStart: u.queryStart + s + eq + 1,
+      valueEnd: u.queryStart + e,
+    });
   }
   return out;
 }
@@ -63,15 +71,20 @@ const comparedKeys = (ctx: CheckContext): string[] =>
     ? ctx.brand.utm.required.map((k) => k.toLowerCase())
     : ["utm_source", "utm_medium", "utm_campaign"];
 
-/** Most common value per key across links (ties go to the first seen). */
+/**
+ * The value each key should have: the most common value, counting values that differ only in
+ * case together, as lowercase (UTM values are conventionally lowercase). Ties go to the first seen.
+ */
 function majorities(links: LinkInfo[], keys: string[]): Map<string, string> {
   const result = new Map<string, string>();
   for (const key of keys) {
     const counts = new Map<string, number>();
     for (const l of links) {
       for (const p of paramsOf(l)) {
-        if (p.name === key && p.value !== "" && !p.value.includes(UNRESOLVED))
-          counts.set(p.value, (counts.get(p.value) ?? 0) + 1);
+        if (p.name === key && p.value !== "" && !p.value.includes(UNRESOLVED)) {
+          const group = p.value.toLowerCase();
+          counts.set(group, (counts.get(group) ?? 0) + 1);
+        }
       }
     }
     let best: string | undefined;
@@ -100,6 +113,7 @@ export const utmMissingCheck: Check = {
       const missing = required.filter((k) => !have.has(k));
       if (missing.length === 0) continue;
       const u = i.url!;
+      const sep = /&amp;/i.test(i.trimmed) ? "&amp;" : "&";
       const additions = missing
         .filter((k) => majority.has(k))
         .map((k) => `${k}=${majority.get(k)}`);
@@ -111,7 +125,7 @@ export const utmMissingCheck: Check = {
                 start: offset,
                 end: offset,
                 replacement:
-                  (u.query === null ? "?" : u.query === "" ? "" : "&") + additions.join("&"),
+                  (u.query === null ? "?" : u.query === "" ? "" : sep) + additions.join(sep),
                 reason: `Add ${missing.join(", ")} to match the other links.`,
                 risk: "low",
               },

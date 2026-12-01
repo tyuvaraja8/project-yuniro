@@ -13,6 +13,12 @@ export interface CheckContext {
   preheader?: string;
   /** Live link results keyed by the trimmed URL (stubbed until M3). */
   links: ReadonlyMap<string, LinkResult>;
+  /**
+   * After fixes: for each link in the text being checked (keyed by its href value start), the URL
+   * that link had in the ORIGINAL email, so a result survives a fix that only changed its query
+   * string or whitespace.
+   */
+  originalLinkKeys?: ReadonlyMap<number, string>;
 }
 
 /** An exact edit proposed by a rule; the runner turns it into a Patch if it is safe. */
