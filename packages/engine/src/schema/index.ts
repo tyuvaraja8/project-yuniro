@@ -121,11 +121,20 @@ export const LinkResultSchema = z.object({
       soft404: z.boolean(),
     })
     .optional(),
-  unverifiedReason: z.enum(["bot-protection", "timeout", "tokenized"]).optional(),
+  unverifiedReason: z
+    .enum(["bot-protection", "timeout", "tokenized", "no-connection", "blocked"])
+    .optional(),
   /** Apex links only: does the www host resolve? Gates the www fix (SPEC section 9). */
   wwwHostResolves: z.boolean().optional(),
 });
 export type LinkResult = z.infer<typeof LinkResultSchema>;
+
+/** One URL the link checker is asked to check (SPEC section 9). `checkWww` asks for the www probe. */
+export const LinkCheckRequestSchema = z.object({
+  url: z.string().regex(/^https?:\/\//i, "only http and https links are checked"),
+  checkWww: z.boolean().default(false),
+});
+export type LinkCheckRequest = z.infer<typeof LinkCheckRequestSchema>;
 
 export const StageStateSchema = z.object({
   state: z.enum(["pending", "running", "done", "skipped", "failed"]),
