@@ -125,6 +125,8 @@ describe("PRE-001: preheader", () => {
 
   it("never produces a blocker", () => {
     const f = run("Same text here", "Same text here");
-    expect(f.every((x) => x.severity !== "blocker")).toBe(true);
+    const pre = f.filter((x) => x.ruleId === "PRE-001");
+    expect(pre.length).toBeGreaterThan(0);
+    expect(pre.every((x) => x.severity !== "blocker")).toBe(true);
   });
 });

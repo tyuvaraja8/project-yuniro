@@ -1,0 +1,10 @@
+{
+  "verdict": "go",
+  "findings": [],
+  "notFlagged": [
+    { "spanText": "https://shop.example.com/collections/new", "ruleIds": ["LINK-001", "LINK-002", "UTM-001"] },
+    { "spanText": "mailto:hello@example.com", "ruleIds": ["LINK-001", "LINK-003", "LINK-004", "LINK-007", "UTM-001"] },
+    { "spanText": "%%unsub_center_url%%", "ruleIds": ["CMP-001", "LINK-001", "UTM-001", "TOK-001"] },
+    { "spanText": "100 Sample Street, Examplecity, EX 12345", "ruleIds": ["CMP-002"] }
+  ]
+}

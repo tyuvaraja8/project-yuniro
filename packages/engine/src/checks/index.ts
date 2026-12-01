@@ -1,5 +1,15 @@
+import {
+  headingOrderCheck,
+  languageCheck,
+  layoutTableCheck,
+  linkTextCheck,
+  textLegibilityCheck,
+} from "./a11y.js";
+import { addressCheck, unsubscribeCheck } from "./compliance.js";
 import { imageChecks } from "./images.js";
+import { sizeCheck, spamSignalsCheck } from "./spam.js";
 import { preheaderCheck, subjectCheck } from "./subject.js";
+import { leftoverTextCheck } from "./text.js";
 import { tokenFallbackCheck, tokenSyntaxCheck } from "./tokens.js";
 import type { Check } from "./types.js";
 
@@ -15,4 +25,14 @@ export const allChecks: readonly Check[] = [
   subjectCheck,
   preheaderCheck,
   imageChecks,
+  unsubscribeCheck,
+  addressCheck,
+  leftoverTextCheck,
+  languageCheck,
+  linkTextCheck,
+  headingOrderCheck,
+  layoutTableCheck,
+  textLegibilityCheck,
+  spamSignalsCheck,
+  sizeCheck,
 ];
