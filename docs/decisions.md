@@ -144,6 +144,15 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - **Demo:** `npm run demo` uses `config/demo.app.json` (recorded mode with the sample's results, same port). `bin.ts` takes `--app-config <file>`. The shipped `config/app.json` is unchanged (link checking off).
 - **Tests:** UI tests run in `happy-dom` against fake APIs, plus an end-to-end test against the real server on the broken sample (analyze, ranked blockers, fix, applied page, Mark as OK until GO, export), an AC-2 test (60 links, recorded results, final verdict well inside 5 seconds) and AC-7 end to end. The e2e test talks to the server through `node:http` adapters with the same shape as `fetch` and `EventSource`, because the DOM test environment's own fetch is cross-origin.
 
+- **M5 review fixes (independent review, fixed test-first in `apps/web/src/app.test.tsx`, `preview.test.ts`, `static.test.ts`):**
+  - The banner turns final only when data read after the run ended has arrived (it used to flip to final the moment `complete` arrived, while still showing the older snapshot, so a static-GO email that turns NO-GO once link results are in could flash a final GO).
+  - A failed stage shows INCOMPLETE with the failed stage named, never a plain GO. The banner shows only the server's blocker list length; the screens count nothing else (the warnings count in the banner was removed).
+  - The address drives the session: changing `?id=` (Back button, pasted link) opens that analysis, and Clear removes the id from the address.
+  - Late and out-of-order answers are ignored (only the newest refresh and the newest Analyze may update the screen); one change at a time, so a double click cannot apply twice; the interrupted-connection notice clears when events resume; a failed apply keeps the queue selection; the AI-fix preview opens before its apply button.
+  - The preview document keeps the email's doctype first (no quirks mode); `frame-src 'none'` is explicit in the app policy; HEAD works for the app and its files.
+  - Checked by hand in a real browser against the built bundle: a preview of an email with a meta refresh, an external stylesheet, `@import`, a CSS `url()`, an image, an iframe, a link and a form made no request to the server beyond the app's own.
+  - Logged, not changed: the UI tests run in happy-dom with node:http adapters, so real EventSource reconnection and real form semantics are only covered by that manual check; M6 can add a real-browser smoke test if wanted.
+
 ## Left to the builder (open; decide in the sessions noted, record the answer here)
 | Question | Decide in | Answer |
 |---|---|---|
