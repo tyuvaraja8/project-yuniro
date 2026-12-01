@@ -38,6 +38,15 @@ describe("analyze: a fresh report", () => {
     expect(r.verdict.openBlockers).toHaveLength(2);
   });
 
+  it("lists the open blockers in ranked order, so a viewer never has to rank", () => {
+    const html = shell(
+      '<img src="https://www.example.com/a.png"><a href="">Shop</a><p>Hi %%FirstName%%</p>',
+    );
+    const r = analyze(input(html));
+    expect(r.verdict.openBlockers).toEqual(r.ranked.map((x) => x.finding.id));
+    expect(r.verdict.openBlockers.length).toBeGreaterThan(2);
+  });
+
   it("lists subject and preheader as not provided, and clears the list when given", () => {
     expect(analyze(input(shell("<p>x</p>"))).notProvided).toEqual(["subject", "preheader"]);
     expect(

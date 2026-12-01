@@ -345,6 +345,7 @@ describe("file store with damaged data", () => {
     state: null,
     findings: [],
     verdict: null,
+    ranking: [],
     complete: false,
   });
 

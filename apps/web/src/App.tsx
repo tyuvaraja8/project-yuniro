@@ -1,0 +1,296 @@
+import { useEffect, useState } from "preact/hooks";
+import type { Api, Health } from "./api.js";
+import { Banner } from "./components/Banner.js";
+import { Breakdown, Blockers, MarkedOk, Warnings } from "./components/Findings.js";
+import { AppliedChanges, ReviewQueue } from "./components/Fixes.js";
+import { HtmlView, Preview } from "./components/Html.js";
+import { Progress } from "./components/Progress.js";
+import { useSession } from "./session.js";
+
+type Page = "analyze" | "queue" | "applied";
+
+interface Route {
+  page: Page;
+  id?: string;
+}
+
+/** Routes live in the hash, so reloading a page keeps its analysis: `#/queue?id=...`. */
+export function parseHash(hash: string): Route {
+  const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
+  const id = new URLSearchParams(query).get("id") ?? undefined;
+  const page: Page = path === "/queue" ? "queue" : path === "/applied" ? "applied" : "analyze";
+  return { page, ...(id && /^[0-9a-f]{32}$/.test(id) ? { id } : {}) };
+}
+
+const hashFor = (page: Page, id?: string): string =>
+  `#${page === "analyze" ? "/" : `/${page}`}${id ? `?id=${id}` : ""}`;
+
+function InputPanel({
+  api,
+  busy,
+  open,
+  onAnalyze,
+  onClear,
+}: {
+  api: Api;
+  busy: boolean;
+  open: boolean;
+  onAnalyze(input: { html: string; subject?: string; preheader?: string }): void;
+  onClear(): void;
+}) {
+  const [html, setHtml] = useState("");
+  const [subject, setSubject] = useState("");
+  const [preheader, setPreheader] = useState("");
+  const [problem, setProblem] = useState<string | undefined>();
+
+  const submit = (): void => {
+    if (html.trim() === "") {
+      setProblem("Paste the email HTML to check.");
+      return;
+    }
+    setProblem(undefined);
+    onAnalyze({
+      html,
+      ...(subject.trim() !== "" ? { subject } : {}),
+      ...(preheader.trim() !== "" ? { preheader } : {}),
+    });
+  };
+
+  const loadSample = async (): Promise<void> => {
+    try {
+      const s = await api.sample();
+      setHtml(s.html);
+      setSubject(s.subject ?? "");
+      setPreheader(s.preheader ?? "");
+      setProblem(undefined);
+    } catch {
+      setProblem("The sample email could not be loaded.");
+    }
+  };
+
+  return (
+    <details class="input-panel" open={open}>
+      <summary>
+        <h2>Email input</h2>
+      </summary>
+      <form onSubmit={(e) => e.preventDefault()}>
+        <label>
+          Email HTML
+          <textarea
+            id="html"
+            rows={10}
+            value={html}
+            onInput={(e) => setHtml((e.target as HTMLTextAreaElement).value)}
+            spellcheck={false}
+          />
+        </label>
+        <label>
+          Subject (optional)
+          <input
+            id="subject"
+            value={subject}
+            onInput={(e) => setSubject((e.target as HTMLInputElement).value)}
+          />
+        </label>
+        <label>
+          Preheader (optional)
+          <input
+            id="preheader"
+            value={preheader}
+            onInput={(e) => setPreheader((e.target as HTMLInputElement).value)}
+          />
+        </label>
+        <label>
+          Platform
+          <select id="profile" disabled aria-label="Platform profile">
+            <option>Salesforce Marketing Cloud (SFMC)</option>
+          </select>
+        </label>
+        {problem && (
+          <p role="alert" class="error">
+            {problem}
+          </p>
+        )}
+        <div class="row-actions">
+          <button type="button" id="analyze" disabled={busy} onClick={submit}>
+            Analyze
+          </button>
+          <button
+            type="button"
+            id="sample"
+            class="secondary"
+            disabled={busy}
+            onClick={() => void loadSample()}
+          >
+            Load broken sample
+          </button>
+          <button
+            type="button"
+            class="secondary"
+            onClick={() => {
+              setHtml("");
+              setSubject("");
+              setPreheader("");
+              setProblem(undefined);
+              onClear();
+            }}
+          >
+            Clear
+          </button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+export function App({ api }: { api: Api }) {
+  const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
+  const [health, setHealth] = useState<Health | undefined>();
+  const session = useSession(api, route.id);
+  const { state } = session;
+
+  useEffect(() => {
+    const onHash = (): void => setRoute(parseHash(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    api.health().then(setHealth, () => undefined);
+  }, [api]);
+
+  const go = (page: Page): void => {
+    window.location.hash = hashFor(page, state.id);
+  };
+
+  const analyze = async (input: { html: string; subject?: string; preheader?: string }) => {
+    const id = await session.start(input);
+    if (id) window.location.hash = hashFor("analyze", id);
+  };
+
+  const analysis = state.analysis;
+  const proposed = state.patches.filter((p) => p.state === "proposed").length;
+  const actions = {
+    busy: state.busy,
+    markOk: session.markOk,
+    clearOk: session.clearOk,
+    apply: session.apply,
+  };
+
+  const needAnalysis = (
+    <p class="empty">
+      {state.starting ? "Loading the analysis…" : "Run a check first; its fixes will show up here."}
+    </p>
+  );
+
+  return (
+    <div class="app">
+      <header class="top">
+        <h1 class="brand">Email Pre-Flight QA</h1>
+        <nav aria-label="Pages">
+          <button
+            type="button"
+            aria-current={route.page === "analyze"}
+            onClick={() => go("analyze")}
+          >
+            Analyze
+          </button>
+          <button type="button" aria-current={route.page === "queue"} onClick={() => go("queue")}>
+            Review queue{proposed > 0 ? ` (${proposed})` : ""}
+          </button>
+          <button
+            type="button"
+            aria-current={route.page === "applied"}
+            onClick={() => go("applied")}
+          >
+            Applied changes
+          </button>
+          {state.id && (
+            <a class="export" href={api.exportUrl(state.id)} target="_blank" rel="noopener">
+              Export report
+            </a>
+          )}
+        </nav>
+      </header>
+
+      <main>
+        {state.error && (
+          <p role="alert" class="error">
+            {state.error}
+          </p>
+        )}
+        {state.notice && (
+          <p role="status" class="notice">
+            {state.notice}
+          </p>
+        )}
+        {state.streamLost && !state.finished && (
+          <p role="status" class="notice">
+            The live connection was interrupted. Showing the latest saved results.
+          </p>
+        )}
+
+        {route.page === "analyze" && (
+          <>
+            <InputPanel
+              api={api}
+              busy={state.starting || state.busy}
+              open={!analysis}
+              onAnalyze={(i) => void analyze(i)}
+              onClear={session.reset}
+            />
+            {state.starting && !analysis && <p class="loading">Starting the check…</p>}
+            {!state.starting && !analysis && !state.error && (
+              <p class="empty">
+                Paste a finished email, or load the broken sample, and press Analyze. You get GO or
+                NO-GO, the blockers that matter most, and fixes you can apply.
+              </p>
+            )}
+            {analysis && (
+              <>
+                <Banner analysis={analysis} finished={state.finished} />
+                <Progress analysis={analysis} {...(health ? { health } : {})} />
+                <Blockers analysis={analysis} patches={state.patches} actions={actions} />
+                <MarkedOk analysis={analysis} actions={actions} />
+                <Breakdown analysis={analysis} />
+                <Warnings analysis={analysis} patches={state.patches} actions={actions} />
+                <div class="two-up">
+                  <HtmlView analysis={analysis} />
+                  <Preview analysis={analysis} />
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {route.page === "queue" &&
+          (analysis ? (
+            <ReviewQueue
+              analysis={analysis}
+              patches={state.patches}
+              busy={state.busy}
+              onApply={session.apply}
+              onDismiss={session.dismiss}
+            />
+          ) : (
+            needAnalysis
+          ))}
+
+        {route.page === "applied" &&
+          (analysis ? (
+            <AppliedChanges analysis={analysis} patches={state.patches} />
+          ) : (
+            needAnalysis
+          ))}
+      </main>
+
+      <footer class="foot">
+        {health
+          ? `Link checking: ${health.linkCheckMode} · Storage: ${health.storageMode} · v${health.version}`
+          : "Connecting to the local server…"}
+        {" · "}
+        <a href="/raw">Raw data page</a>
+      </footer>
+    </div>
+  );
+}

@@ -173,6 +173,14 @@ export const AnalysisInputSchema = z.object({
 });
 export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
 
+/** One open blocker's place in the ranked list, with the reason in plain English. */
+export const RankingEntrySchema = z.object({
+  findingId: z.string().min(1),
+  rank: z.number().int().positive(),
+  reason: z.string(),
+});
+export type RankingEntry = z.infer<typeof RankingEntrySchema>;
+
 export const AnalysisSchema = z.object({
   id: z.string().min(1),
   createdAt: z.string(),
@@ -183,6 +191,10 @@ export const AnalysisSchema = z.object({
   patches: z.array(PatchSchema),
   overrides: z.array(OverrideSchema),
   verdict: VerdictSchema,
+  /** Open blockers in ranked order (the same order as `verdict.openBlockers`). */
+  ranking: z.array(RankingEntrySchema).default([]),
+  /** Ids of applied patches, in the order they were applied. */
+  appliedOrder: z.array(z.string()).default([]),
   currentHtml: z.string(),
 });
 export type Analysis = z.infer<typeof AnalysisSchema>;

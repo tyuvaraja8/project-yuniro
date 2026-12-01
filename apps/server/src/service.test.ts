@@ -154,6 +154,34 @@ describe("analysis pipeline and events", () => {
   });
 });
 
+describe("what the screens read", () => {
+  it("lists open blockers in ranked order with a rank and a reason for each", async () => {
+    const { analysis } = await run(createOffChecker());
+    const a = analysis!;
+    expect(a.ranking.map((r) => r.findingId)).toEqual(a.verdict.openBlockers);
+    expect(a.ranking.map((r) => r.rank)).toEqual(a.ranking.map((_, i) => i + 1));
+    for (const r of a.ranking) expect(r.reason.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the ranking in step with overrides", async () => {
+    const { service, id, analysis } = await run(createOffChecker());
+    const first = analysis!.ranking[0]!.findingId;
+    await service.setOverride(id, first, "ok");
+    const after = await service.get(id);
+    expect(after.ranking.map((r) => r.findingId)).not.toContain(first);
+    expect(after.ranking.map((r) => r.findingId)).toEqual(after.verdict.openBlockers);
+  });
+
+  it("reports applied fixes in the order they were applied", async () => {
+    const { service, id } = await run();
+    const [a, b, c] = await service.listPatches(id, "proposed");
+    await service.applyPatches(id, [c!.id]);
+    await service.applyPatches(id, [a!.id]);
+    await service.applyPatches(id, [b!.id]);
+    expect((await service.get(id)).appliedOrder).toEqual([c!.id, a!.id, b!.id]);
+  });
+});
+
 describe("overrides (Mark as OK)", () => {
   it("flips the verdict when the last open blocker is marked OK, and clearing it flips it back (AC-7)", async () => {
     const { service, id, analysis } = await run(createOffChecker());

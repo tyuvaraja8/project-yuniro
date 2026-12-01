@@ -10,6 +10,7 @@ import {
 } from "@yuniro/engine";
 import { RAW_HTML, RAW_JS } from "./raw.js";
 import { ServiceError, type AnalysisService } from "./service.js";
+import type { StaticFile } from "./static.js";
 import { ID_PATTERN } from "./storage/types.js";
 
 /**
@@ -28,6 +29,8 @@ export interface AppOptions {
   service: AnalysisService;
   host: string;
   port: number;
+  /** The built web app, by exact file name (see static.ts). Without it, / shows the raw page. */
+  staticFiles?: ReadonlyMap<string, StaticFile>;
   /** Tests lower this to prove the cap; the product uses MAX_BODY_BYTES. */
   maxBodyBytes?: number;
   /** Structured log lines: route, status and duration only, never content. */
@@ -49,6 +52,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 const RAW_CSP =
   "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// The app loads nothing but its own script and style, and only data: images. The email preview
+// is a sandboxed srcdoc frame that inherits this policy, so it can never fetch a remote image.
+const APP_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const EXPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -108,6 +115,21 @@ function sendText(
   res.end(text);
 }
 
+function sendBuffer(
+  res: http.ServerResponse,
+  status: number,
+  file: StaticFile,
+  extra: Record<string, string> = {},
+): void {
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    "Content-Type": file.type,
+    "Content-Length": file.body.length,
+    ...extra,
+  });
+  res.end(file.body);
+}
+
 /** Read the body, refusing early when it is too big (by its declared length or as it arrives). */
 function readBody(req: http.IncomingMessage, cap: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -161,6 +183,7 @@ function decode(segment: string): string {
 export function createApp(options: AppOptions): App {
   const { service } = options;
   const log = options.log ?? ((): void => undefined);
+  const staticFiles = options.staticFiles;
   const allowedHosts = allowedHostsFor(options.host);
   const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
 
@@ -271,9 +294,28 @@ export function createApp(options: AppOptions): App {
     const parts = url.pathname.split("/").filter((p) => p !== "");
 
     if (method === "GET" && parts.length === 0) {
+      const index = staticFiles?.get("index.html");
+      if (index) {
+        sendBuffer(res, 200, index, { "Content-Security-Policy": APP_CSP });
+        return "GET /";
+      }
       res.writeHead(302, { ...SECURITY_HEADERS, Location: "/raw" });
       res.end();
       return "GET /";
+    }
+    if (method === "GET" && parts[0] !== "api" && parts[0] !== "raw" && parts[0] !== "raw.js") {
+      // exact file names only; the path is never joined onto a folder
+      const key = parts.join("/");
+      const file = url.pathname === `/${key}` ? staticFiles?.get(key) : undefined;
+      if (file) {
+        sendBuffer(
+          res,
+          200,
+          file,
+          file.type.startsWith("text/html") ? { "Content-Security-Policy": APP_CSP } : {},
+        );
+        return "GET /static";
+      }
     }
     if (method === "GET" && parts.length === 1 && parts[0] === "raw") {
       sendText(res, 200, "text/html; charset=utf-8", RAW_HTML, {

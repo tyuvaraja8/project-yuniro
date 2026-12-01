@@ -24,6 +24,7 @@ const session = (id: string, createdAt = "2026-12-01T00:00:00.000Z"): Session =>
   state: null,
   findings: [],
   verdict: null,
+  ranking: [],
   complete: false,
 });
 
