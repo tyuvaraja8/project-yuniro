@@ -181,3 +181,34 @@ describe("advisory findings never touch the verdict", () => {
     expect(withLlm).toEqual(computeVerdict(base.findings, [], { notProvided: base.notProvided }));
   });
 });
+
+describe("runAdvisory: hostile answers", () => {
+  it("never throws, even when the answer's own getters throw", async () => {
+    const hostile = [
+      {
+        get message(): string {
+          throw new Error("boom");
+        },
+        span: { start: 1, end: 3 },
+        confidence: "low",
+      },
+    ];
+    const r = await runAdvisory(
+      createStubProvider(hostile),
+      { html: "<p>hello</p>" },
+      { timeoutMs: 100 },
+    );
+    expect(r.state).toBe("skipped");
+    const proxy = new Proxy([], {
+      get() {
+        throw new Error("trap");
+      },
+    });
+    const r2 = await runAdvisory(
+      createStubProvider(proxy),
+      { html: "<p>hello</p>" },
+      { timeoutMs: 100 },
+    );
+    expect(r2.state).toBe("skipped");
+  });
+});

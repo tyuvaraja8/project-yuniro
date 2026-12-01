@@ -30,7 +30,8 @@ export function buildSummary(input: SummaryInput): Summary {
     .map((r) => byId.get(r.findingId))
     .filter((f): f is Finding => f !== undefined && f.status === "open");
   const open = input.findings.filter((f) => f.status === "open");
-  const warnings = open.filter((f) => f.severity === "warning").length;
+  const warnings = open.filter((f) => f.severity === "warning" && f.source === "rule").length;
+  const aiNotes = open.filter((f) => f.source === "llm").length;
 
   const nBlockers = input.verdict.openBlockers.length;
   const headline =
@@ -52,6 +53,12 @@ export function buildSummary(input: SummaryInput): Summary {
     points.push(`${plural(warnings, "warning is", "warnings are")} also open.`);
   }
 
+  if (aiNotes > 0) {
+    points.push(
+      `${plural(aiNotes, "AI-suggested note is", "AI-suggested notes are")} listed below. They do not affect the verdict.`,
+    );
+  }
+
   if (input.links.length === 0) {
     points.push("No link was checked (link checking is off or the email has no web links).");
   } else {
@@ -60,13 +67,20 @@ export function buildSummary(input: SummaryInput): Summary {
     const parts: string[] = [];
     if (broken > 0) parts.push(`${broken} broken`);
     if (unverified > 0) parts.push(`${unverified} could not be verified`);
-    points.push(
-      parts.length === 0
-        ? `All ${plural(input.links.length, "link", "links")} checked out.`
-        : `Of ${plural(input.links.length, "link", "links")} checked: ${parts.join(" and ")}${
-            unverified > 0 ? " (not counted as blockers)" : ""
-          }.`,
-    );
+    const redirected = input.links.filter((l) => l.state === "ok-redirect").length;
+    if (parts.length > 0) {
+      points.push(
+        `Of ${plural(input.links.length, "link", "links")} checked: ${parts.join(" and ")}${
+          unverified > 0 ? " (not counted as blockers)" : ""
+        }.`,
+      );
+    } else if (redirected > 0) {
+      points.push(
+        `No link is broken (${input.links.length} checked; ${redirected} ${redirected === 1 ? "redirects" : "redirect"} to another place).`,
+      );
+    } else {
+      points.push(`All ${plural(input.links.length, "link", "links")} checked out.`);
+    }
   }
 
   const marked = input.findings.filter((f) => f.status === "overridden").length;

@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,14 @@ function start(args: string[]): Promise<Running> {
       reject(new Error(`bundle exited early (${code}):\n${err}`));
     });
   });
+}
+
+/** Stop a server and wait until its stderr is complete (nothing can be lost in a pipe). */
+async function stop(s: Running): Promise<string> {
+  const closed = new Promise<void>((r) => s.child.once("close", () => r()));
+  s.child.kill();
+  await closed;
+  return s.stderr();
 }
 
 beforeAll(async () => {
@@ -237,8 +245,7 @@ describe("AC-10: the broken sample, end to end, on the bundle, with every outbou
     expect(report).toContain("Reviewed offline");
 
     // not one outbound attempt, and the server never needed a thing that is not in the folder
-    expect(s.stderr()).not.toContain("EGRESS-ATTEMPT");
-    s.child.kill();
+    expect(await stop(s)).not.toContain("EGRESS-ATTEMPT");
   }, 60000);
 
   it("the demo start uses the recorded link results and still opens no outbound connection", async () => {
@@ -258,13 +265,175 @@ describe("AC-10: the broken sample, end to end, on the bundle, with every outbou
     };
     expect(a.stages.links!.state).toBe("done");
     expect(a.links.length).toBeGreaterThan(10);
-    expect(s.stderr()).not.toContain("EGRESS-ATTEMPT");
-    s.child.kill();
+    expect(await stop(s)).not.toContain("EGRESS-ATTEMPT");
   }, 60000);
 
   it("refuses to start on an older Node than the bundle needs, with a plain message", () => {
     // the guard is plain code in bin.ts; check it is in the shipped file
     const server = readFileSync(join(dir, "server.mjs"), "utf8");
     expect(server).toContain("needs Node.js");
+  });
+});
+
+describe("the hook covers more than plain require calls", () => {
+  const run = (script: string) =>
+    spawnSync(process.execPath, ["--import", hook, "--input-type=module", "-e", script], {
+      encoding: "utf8",
+    });
+
+  it("catches named ESM imports of the same modules", () => {
+    const r = run(`
+      import { spawn } from "node:child_process";
+      import { lookup } from "node:dns";
+      import { lookup as lookup2, resolve4 } from "node:dns/promises";
+      import { Resolver } from "node:dns";
+      for (const t of [
+        () => spawn("node", ["-v"]),
+        () => lookup("example.com", () => {}),
+        () => lookup2("example.com"),
+        () => resolve4("example.com"),
+        () => new Resolver().resolveTxt("example.com", () => {}),
+      ]) { try { t(); } catch {} }
+    `);
+    const lines = r.stderr.split("\n").filter((l) => l.startsWith("EGRESS-ATTEMPT"));
+    expect(lines.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("catches a network pipe path that is not on this machine", () => {
+    const r = run(`
+      import net from "node:net";
+      try { net.connect("\\\\\\\\fileserver\\\\pipe\\\\x"); } catch {}
+    `);
+    expect(r.stderr).toContain("EGRESS-ATTEMPT connect");
+  });
+});
+
+describe("the server's own link checker is caught by the hook (a real negative control)", () => {
+  it("with live checking switched on and a web link in the email, the attempt is blocked and recorded", async () => {
+    const probe = join(dir, "config", "live-probe.app.json");
+    writeFileSync(
+      probe,
+      JSON.stringify({
+        brand: "example-brand",
+        server: { host: "127.0.0.1", port: 0 },
+        linkCheck: { mode: "live", acknowledgeEgress: true },
+        storage: { mode: "memory", ttlSeconds: 600 },
+      }),
+    );
+    const s = await start(["--app-config", "config/live-probe.app.json"]);
+    const html =
+      '<html lang="en"><head><title>t</title></head><body><a href="https://www.example.net/probe">go</a></body></html>';
+    const { id } = (await (
+      await fetch(s.base + "/api/analyses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ html }),
+      })
+    ).json()) as { id: string };
+    await (await fetch(`${s.base}/api/analyses/${id}/events`)).text();
+    const a = (await (await fetch(`${s.base}/api/analyses/${id}`)).json()) as {
+      links: Array<{ state: string }>;
+    };
+    const err = await stop(s);
+    expect(err).toContain("EGRESS-ATTEMPT");
+    // and the blocked link is "unverified", never a blocker
+    expect(a.links.every((l) => l.state === "unverified")).toBe(true);
+  }, 60000);
+});
+
+describe("make-bundle refuses to delete anything that is not a bundle", () => {
+  const make = (...args: string[]) =>
+    spawnSync(process.execPath, ["scripts/make-bundle.mjs", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+
+  it("refuses the repository itself, its parent, a drive root, and a folder that holds other files", () => {
+    for (const out of [".", "..", "config", "apps/server/src", "/"]) {
+      const r = make("--out", out);
+      expect(r.status, out).not.toBe(0);
+    }
+    expect(existsSync(join(repo, "package.json"))).toBe(true);
+    expect(existsSync(join(repo, "SPEC.md"))).toBe(true);
+    const other = join(dir, "..", `not-a-bundle-${Date.now()}`);
+    mkdirSync(other);
+    writeFileSync(join(other, "precious.txt"), "keep");
+    expect(make("--out", other).status).not.toBe(0);
+    expect(readFileSync(join(other, "precious.txt"), "utf8")).toBe("keep");
+    rmSync(other, { recursive: true, force: true });
+  });
+
+  it("fails when --out has no value, instead of quietly using another folder", () => {
+    expect(make("--out").status).not.toBe(0);
+  });
+
+  it("rebuilds over an earlier bundle", () => {
+    const again = join(dir, "..", `again-${Date.now()}`);
+    expect(make("--out", again).status).toBe(0);
+    expect(make("--out", again).status).toBe(0);
+    rmSync(again, { recursive: true, force: true });
+  });
+
+  it("works when started from another folder", () => {
+    const out = join(dir, "..", `elsewhere-${Date.now()}`);
+    const r = spawnSync(
+      process.execPath,
+      [join(repo, "scripts", "make-bundle.mjs"), "--out", out],
+      {
+        cwd: tmpdir(),
+        encoding: "utf8",
+      },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(join(out, "server.mjs"))).toBe(true);
+    rmSync(out, { recursive: true, force: true });
+  });
+});
+
+describe("start-up arguments and the Node check", () => {
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ["server.mjs", ".", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+
+  it("rejects unknown flags, a missing value and the --flag=value form with a plain message", () => {
+    for (const args of [
+      ["--bogus"],
+      ["--app-config"],
+      ["--app-config=config/app.json"],
+      ["--web-dir", "--app-config", "x"],
+    ]) {
+      const r = run(...args);
+      expect(r.status, args.join(" ")).toBe(1);
+      expect(r.stderr).toMatch(/Could not start: .*(unknown|needs a value|not understood)/i);
+    }
+  });
+
+  it("says plainly when a settings file or folder is missing", () => {
+    expect(run("--app-config", "config/nope.json").stderr).toContain(
+      "Cannot read config/nope.json",
+    );
+  });
+
+  it("the Node version rule is a tested function, not just a string in the bundle", async () => {
+    const { nodeVersionProblem } = await import("./node-version.js");
+    expect(nodeVersionProblem("22.0.0", 22)).toBeUndefined();
+    expect(nodeVersionProblem("26.13.1", 22)).toBeUndefined();
+    expect(nodeVersionProblem("20.11.1", 22)).toMatch(
+      /needs Node\.js 22 or newer \(this is 20\.11\.1\)/,
+    );
+    expect(nodeVersionProblem("18.0.0", 22)).toBeDefined();
+    expect(nodeVersionProblem("garbage", 22)).toBeDefined();
+  });
+});
+
+describe("the bundle's start scripts and readme", () => {
+  it("keeps a failed start visible on double-click, and runs the shell script through sh", () => {
+    expect(readFileSync(join(dir, "start.cmd"), "utf8")).toMatch(/pause/);
+    const readme = readFileSync(join(dir, "README.txt"), "utf8");
+    expect(readme).toContain("sh start.sh");
+    expect(readme).toMatch(/catches (accidental )?corruption|does not prove who made/i);
   });
 });

@@ -150,3 +150,40 @@ describe("buildSummary", () => {
     expect(text).not.toMatch(/LINK-\d|TOK-\d|span|offset|patch/i);
   });
 });
+
+describe("buildSummary: review fixes", () => {
+  it("counts only rule warnings and names AI notes separately", () => {
+    const s = buildSummary(
+      input([], {
+        findings: [
+          finding("w", { severity: "warning" }),
+          finding("n1", { severity: "warning", source: "llm", confidence: "low" }),
+          finding("n2", { severity: "warning", source: "llm", confidence: "high" }),
+        ],
+      }),
+    );
+    expect(s.headline).toBe("No blockers remain, so this email can go. 1 warning is still open.");
+    expect(s.points).toContain(
+      "2 AI-suggested notes are listed below. They do not affect the verdict.",
+    );
+    expect(
+      buildSummary(
+        input([], {
+          findings: [finding("n", { severity: "warning", source: "llm", confidence: "low" })],
+        }),
+      ).headline,
+    ).toBe("No blockers remain, so this email can go.");
+  });
+
+  it("does not say all links checked out when some redirect somewhere else", () => {
+    const s = buildSummary(
+      input([], {
+        links: [link("https://a.example", "ok"), link("https://b.example", "ok-redirect")],
+      }),
+    );
+    expect(s.points).toContain("No link is broken (2 checked; 1 redirects to another place).");
+    expect(buildSummary(input([], { links: [link("https://a.example", "ok")] })).points).toContain(
+      "All 1 link checked out.",
+    );
+  });
+});

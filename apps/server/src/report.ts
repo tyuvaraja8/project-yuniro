@@ -31,7 +31,7 @@ function findingRows(findings: Finding[]): string {
   return findings
     .map(
       (f) =>
-        `<tr><td><code>${e(f.ruleId)}</code></td><td>${e(f.severity)}</td><td>${e(f.status)}</td><td>${e(f.message)}</td><td>${f.span.start}&ndash;${f.span.end}</td></tr>`,
+        `<tr><td><code>${e(f.ruleId)}</code>${f.source === "llm" ? " <strong>AI-suggested</strong>" : ""}</td><td>${e(f.severity)}</td><td>${e(f.status)}</td><td>${e(f.message)}</td><td>${f.span.start}&ndash;${f.span.end}</td></tr>`,
     )
     .join("");
 }

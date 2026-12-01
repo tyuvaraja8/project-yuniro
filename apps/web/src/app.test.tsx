@@ -594,3 +594,31 @@ describe("the banner and the session (review fixes)", () => {
     expect(buttons(root, "Apply selection (1)")).toHaveLength(1);
   });
 });
+
+describe("AI notes (review fixes)", () => {
+  it("offers no Mark as OK on an AI note, which cannot affect the verdict, and labels it", async () => {
+    const note = makeFinding("n", {
+      severity: "warning",
+      source: "llm",
+      confidence: "high",
+      ruleId: "LLM-NOTE",
+      message: "A model's observation",
+    });
+    const root = mount(fake(makeAnalysis({ findings: [note] })).api);
+    const row = await waitFor(
+      () => root.querySelector("[data-finding='n']") as HTMLElement | null,
+      "the AI note",
+    );
+    expect(row.textContent).toContain("AI-suggested");
+    expect(buttons(row, "Mark as OK")).toHaveLength(0);
+  });
+
+  it("does not collide when two summary points read the same", async () => {
+    const analysis = makeAnalysis({
+      summary: { headline: "h", points: ["Same line.", "Same line."] },
+    });
+    const root = mount(fake(analysis).api);
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelectorAll(".summary li")).toHaveLength(2);
+  });
+});

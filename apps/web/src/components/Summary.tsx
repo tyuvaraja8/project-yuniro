@@ -9,8 +9,8 @@ export function Summary({ analysis }: { analysis: Analysis }) {
       <p class="headline">{headline}</p>
       {points.length > 0 && (
         <ul>
-          {points.map((p) => (
-            <li key={p}>{p}</li>
+          {points.map((p, i) => (
+            <li key={i}>{p}</li>
           ))}
         </ul>
       )}

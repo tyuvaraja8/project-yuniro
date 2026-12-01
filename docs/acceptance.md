@@ -17,8 +17,12 @@ the real offline bundle, started with nothing but Node.js.
 | AC-10 | With the network disconnected and link checking off: start, analyze the broken sample, apply a fix, mark a blocker OK, export; the egress test fails on any outbound attempt | `apps/server/src/bundle.test.ts` (the built bundle, started under `scripts/block-network.mjs`, whole flow, zero attempts); `apps/server/src/main.test.ts`; `packages/engine/src/offline.test.ts` |
 
 A test cannot unplug the network cable. `bundle.test.ts` does the next best thing: the bundle runs
-under a hook that turns every outbound socket, name lookup, `fetch`, UDP send and child process into
-a failure that leaves an `EGRESS-ATTEMPT` line, and the test fails if one appears. To also check it
+under a hook that turns every outbound socket (anything but loopback or a local pipe), every kind of
+name lookup, `fetch`, WebSocket, UDP send and child process into a failure that leaves an
+`EGRESS-ATTEMPT` line, and the test fails if one appears. The hook is tested on its own (including
+named ESM imports) and against the server's own link checker: with live checking switched on and a
+web link in the email, the attempt is caught, so the zero-attempts result on the shipped
+configuration is not vacuous. The hook is a safety net for tests, not a sandbox. To also check it
 by hand with the real network off, follow `docs/runbook.md`.
 
 ## Deployment checklist (SPEC section 20)
@@ -30,7 +34,7 @@ by hand with the real network off, follow `docs/runbook.md`.
 | `config/app.json` has `linkCheck.mode: "off"`; `config/models.json` allows only the stub | Checked on the built bundle by `bundle.test.ts` |
 | Egress test over the full flow | `bundle.test.ts` (screens, stream, fix, override, export) |
 | The raw page shows link-check mode, storage mode and version | `apps/server/src/http.test.ts`, `/api/health` |
-| File store: data directory, time-to-live, purge on start | `apps/server/src/storage/storage.test.ts`, `hardening.test.ts`, `main.test.ts` |
+| File store: data directory, time-to-live, purge on start | `apps/server/src/storage/storage.test.ts`, `apps/server/src/hardening.test.ts`, `apps/server/src/main.test.ts` |
 
 ## Not covered by an automated test
 

@@ -97,6 +97,10 @@ export interface AnalysisService {
 
 const STAGES: StageName[] = ["parse", "static", "links", "llm", "verdict"];
 const PROVISIONAL: Verdict = { result: "no-go", openBlockers: [], byCategory: {} };
+const STILL_CHECKING = {
+  headline: "Still checking: these results are not final yet.",
+  points: [] as string[],
+};
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -145,16 +149,19 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       overrides: s.overrides,
       verdict: s.verdict ?? PROVISIONAL,
       ranking: s.ranking,
-      summary: buildSummary({
-        verdict: s.verdict ?? PROVISIONAL,
-        findings: s.findings,
-        ranking: s.ranking,
-        links: s.links,
-        overrides: s.overrides,
-        notProvided: (["subject", "preheader"] as const).filter(
-          (k) => (s.input[k] ?? "").trim() === "",
-        ),
-      }),
+      summary:
+        !s.complete && s.stages.verdict.state !== "done"
+          ? STILL_CHECKING
+          : buildSummary({
+              verdict: s.verdict ?? PROVISIONAL,
+              findings: s.findings,
+              ranking: s.ranking,
+              links: s.links,
+              overrides: s.overrides,
+              notProvided: (["subject", "preheader"] as const).filter(
+                (k) => (s.input[k] ?? "").trim() === "",
+              ),
+            }),
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
@@ -285,10 +292,11 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const t3 = now();
         await setStage(id, "llm", { state: "running" });
         const snap = await load(id);
+        const shown = snap.state?.current ?? snap.input.html;
         const result = await runAdvisory(
           deps.advisory,
           {
-            html: snap.state?.current ?? snap.input.html,
+            html: shown,
             ...(snap.input.subject !== undefined ? { subject: snap.input.subject } : {}),
             ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
           },
@@ -302,17 +310,27 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           dropped: result.dropped,
           ...(result.reason ? { reason: result.reason } : {}),
         });
-        if (result.findings.length > 0) {
-          await withLock(id, async () => {
+        // The answer points into the text the model was shown. If a fix changed that text while
+        // it was thinking, the positions are wrong: throw the answer away.
+        let kept = result.findings;
+        if (kept.length > 0) {
+          kept = await withLock(id, async () => {
             const s = await load(id);
+            const now = s.state?.current ?? s.input.html;
+            const stale = now !== shown;
+            if (stale) return [];
             s.advisory = result.findings;
             rerun(s);
             await storage.save(s);
+            return result.findings;
           });
-          await emit(id, { type: "findings", data: { findings: result.findings } });
+          if (kept.length > 0) await emit(id, { type: "findings", data: { findings: kept } });
         }
         await setStage(id, "llm", {
-          state: result.state === "done" ? "done" : "skipped",
+          state:
+            result.state === "done" && (kept.length > 0 || result.findings.length === 0)
+              ? "done"
+              : "skipped",
           ms: now() - t3,
         });
       }
@@ -347,7 +365,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           ...(request.subject !== undefined ? { subject: request.subject } : {}),
           ...(request.preheader !== undefined ? { preheader: request.preheader } : {}),
           profile: "sfmc",
-          llmEnabled: false, // reserved: there is no advisory stage in Phase 1
+          llmEnabled: false, // reserved; any advisory provider is set up on the server, never per request
         },
         stages: Object.fromEntries(STAGES.map((n) => [n, { state: "pending" }])) as Record<
           StageName,
@@ -393,6 +411,10 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const s = await load(id);
         const target = s.findings.find((f) => f.id === findingId && f.status !== "resolved");
         if (!target) throw notFound();
+        if (target.source === "llm") {
+          // an AI note never affects the verdict, so there is nothing to mark OK
+          throw new ServiceError(400, { error: "invalid_input", fields: ["findingId"] });
+        }
         if (note.trim() === "") {
           throw new ServiceError(400, { error: "invalid_input", fields: ["note"] });
         }

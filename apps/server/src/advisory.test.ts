@@ -132,3 +132,104 @@ describe("an advisory provider that answers", () => {
     expect(JSON.stringify(r.logs)).not.toContain("greeting may read oddly");
   });
 });
+
+describe("review fixes", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const note = {
+    ruleId: "LLM-BLANK-TOKEN",
+    message: "The greeting may read oddly when the first name is blank.",
+    span: { start: 0, end: 10 },
+    confidence: "low",
+  };
+
+  async function waitFor(cond: () => Promise<boolean>, ms = 3000): Promise<void> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await cond()) return;
+      await sleep(10);
+    }
+    throw new Error("timed out");
+  }
+
+  it("discards an answer whose text changed while the model was thinking", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: AdvisoryProvider = {
+      name: "stub",
+      review: async () => {
+        await gate;
+        return [note];
+      },
+    };
+    const service = createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createRecordedChecker(recorded),
+      brand,
+      advisory: slow,
+      advisoryTimeoutMs: 5000,
+    });
+    const { id, done } = await service.create(req);
+    await waitFor(async () => (await service.get(id)).stages.llm.state === "running");
+    const [first] = await service.listPatches(id, "proposed");
+    await service.applyPatches(id, [first!.id]); // the text moves on while the model is thinking
+    release();
+    await done;
+    const a = await service.get(id);
+    expect(a.findings.filter((f) => f.source === "llm")).toEqual([]);
+    expect(a.stages.llm.state).toBe("skipped");
+    expect(a.stages.verdict.state).toBe("done");
+  });
+
+  it("does not let a person mark an AI note OK (it never affects the verdict anyway)", async () => {
+    const r = await run(createStubProvider([note]));
+    const llm = r.analysis.findings.find((f) => f.source === "llm")!;
+    await expect(r.service.setOverride(r.id, llm.id, "x")).rejects.toMatchObject({
+      status: 400,
+      body: { error: "invalid_input" },
+    });
+    expect((await r.service.get(r.id)).overrides).toEqual([]);
+  });
+
+  it("counts only rule warnings in the summary and mentions AI notes separately", async () => {
+    const baseline = await run();
+    const r = await run(createStubProvider([note, { ...note, span: { start: 11, end: 20 } }]));
+    const without = (points: string[]) => points.filter((p) => !p.includes("AI-suggested"));
+    expect(r.analysis.summary.headline).toBe(baseline.analysis.summary.headline);
+    expect(without(r.analysis.summary.points)).toEqual(baseline.analysis.summary.points);
+    expect(r.analysis.summary.points.join(" ")).toContain(
+      "2 AI-suggested notes are listed below. They do not affect the verdict.",
+    );
+  });
+
+  it("marks AI findings in the export", async () => {
+    const r = await run(createStubProvider([note]));
+    const page = await r.service.exportHtml(r.id);
+    expect(page).toContain("AI-suggested");
+    expect(page).toContain("LLM-BLANK-TOKEN");
+  });
+
+  it("says the check is still running, not '0 blockers', while the run is in progress", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const slowChecker = {
+      mode: "recorded" as const,
+      check: async (rs: Parameters<ReturnType<typeof createRecordedChecker>["check"]>[0]) => {
+        await gate;
+        return recorded.filter((l) => rs.some((q) => q.url === l.url));
+      },
+    };
+    const service = createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: slowChecker,
+      brand,
+    });
+    const { id, done } = await service.create(req);
+    await waitFor(async () => (await service.get(id)).stages.links.state === "running");
+    const mid = await service.get(id);
+    expect(mid.summary.headline).toMatch(/still checking/i);
+    expect(mid.summary.points).toEqual([]);
+    release();
+    await done;
+    expect((await service.get(id)).summary.headline).toMatch(/blockers must be fixed/);
+  });
+});

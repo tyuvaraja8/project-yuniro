@@ -101,6 +101,14 @@ export async function runAdvisory(
     clearTimeout(timer);
   }
 
+  try {
+    return validate(raw, request);
+  } catch {
+    return skipped("invalid-response"); // a hostile answer (throwing getters, proxies) is just a bad answer
+  }
+}
+
+function validate(raw: unknown, request: AdvisoryRequest): AdvisoryResult {
   if (!Array.isArray(raw)) return skipped("invalid-response");
 
   const findings: Finding[] = [];

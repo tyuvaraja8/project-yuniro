@@ -7,7 +7,8 @@ export async function buildServer(file) {
   await build({
     input: "apps/server/src/bin.ts",
     platform: "node",
-    output: { file, format: "esm" },
+    // one file only (the start-up check imports the server lazily, which would otherwise split it)
+    output: { file, format: "esm", codeSplitting: false },
     logLevel: "warn",
   });
 }

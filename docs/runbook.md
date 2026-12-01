@@ -8,14 +8,17 @@ npm run check
 npm run bundle
 ```
 
-`dist/bundle` is the whole product: `server.mjs` (the server and every library in one file), `web/`
+`npm run bundle` refuses to build into a folder that holds other files (it empties its output
+folder first), and refuses to ship settings that are not the safe ones. `dist/bundle` is the whole
+product: `server.mjs` (the server and every library in one file), `web/`
 (the screens), `config/`, start scripts, `README.txt`, `VERSION`, `NODE_VERSION` and `SHA256SUMS`.
 There is no `node_modules` and nothing to install. Copy the folder to the target machine (USB stick,
 file share, zip).
 
 ## Run it (on the target machine)
 
-Needs Node.js 22 or newer. Windows: double-click `start.cmd`. Otherwise `./start.sh`. Open
+Needs Node.js 22 or newer. Windows: double-click `start.cmd` (a failed start stays on screen).
+Otherwise `sh start.sh` (a copy can lose the executable bit, so run it through `sh`). Open
 `http://127.0.0.1:3100/`. Press Ctrl+C in the terminal to stop. `start-demo.cmd` / `start-demo.sh`
 starts the same server with the broken sample's recorded link results.
 
@@ -23,7 +26,9 @@ If the port is taken, change `server.port` in `config/app.json`.
 
 ## Check the copy
 
-`SHA256SUMS` lists the hash of every file. In PowerShell:
+`SHA256SUMS` lists the hash of every file. It catches accidental corruption of a copy; it does not
+prove who made the bundle (the list is not signed and sits beside the files), so take the bundle
+from a source you trust. In PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 server.mjs

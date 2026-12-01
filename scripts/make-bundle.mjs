@@ -3,12 +3,41 @@
 // app is bundled, and the settings are plain files. Usage: node scripts/make-bundle.mjs [--out dir]
 import { createHash } from "node:crypto";
 import { chmod, copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { argv, stdout, version } from "node:process";
+import { existsSync } from "node:fs";
+import { dirname, parse, resolve, sep } from "node:path";
+import { argv, chdir, cwd, exit, stderr, stdout, version } from "node:process";
+import { fileURLToPath } from "node:url";
 import { buildServer, buildWeb } from "./lib/build.mjs";
 
+function fail(message) {
+  stderr.write(`make-bundle: ${message}\n`);
+  exit(1);
+}
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const at = argv.indexOf("--out");
-const out = at >= 0 && argv[at + 1] ? argv[at + 1] : "dist/bundle";
+if (at >= 0 && (argv[at + 1] === undefined || argv[at + 1].startsWith("--"))) {
+  fail("--out needs a folder.");
+}
+const requested = at >= 0 ? argv[at + 1] : "dist/bundle";
+// a relative --out means relative to where the command was typed; everything else is read from the
+// project folder, so the script gives the same result from any folder
+const out = resolve(cwd(), requested);
+chdir(repoRoot);
 const MIN_NODE = 22;
+
+// The output folder is emptied before every build, so refuse anything that is not clearly a bundle:
+// a drive root, the project or one of its parents, or a folder that holds other files.
+if (out === parse(out).root) fail(`${out} is a drive root; choose a folder such as dist/bundle.`);
+if (out === repoRoot || repoRoot.startsWith(out + sep)) {
+  fail(`${out} is or contains the project; choose a folder such as dist/bundle.`);
+}
+if (existsSync(out)) {
+  const entries = await readdir(out);
+  if (entries.length > 0 && !entries.includes("SHA256SUMS")) {
+    fail(`${out} already holds other files and is not an earlier bundle; choose an empty folder.`);
+  }
+}
 
 await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/config`, { recursive: true });
@@ -20,6 +49,26 @@ await buildWeb(`${out}/web`);
 await cp("config/brands", `${out}/config/brands`, { recursive: true });
 await copyFile("config/app.json", `${out}/config/app.json`);
 await copyFile("config/models.json", `${out}/config/models.json`);
+
+// refuse to ship settings that are not the safe ones (a locally edited file must not slip through)
+{
+  const app = JSON.parse(await readFile("config/app.json", "utf8"));
+  const models = JSON.parse(await readFile("config/models.json", "utf8"));
+  const problems = [];
+  if (app.linkCheck?.mode !== "off") problems.push('linkCheck.mode must be "off"');
+  if (app.linkCheck?.acknowledgeEgress !== false) problems.push("acknowledgeEgress must be false");
+  if (app.storage?.mode !== "memory") problems.push('storage.mode must be "memory"');
+  if (!["127.0.0.1", "localhost", "::1"].includes(app.server?.host)) {
+    problems.push("server.host must be a loopback address");
+  }
+  if (models.activeProvider !== "stub" || JSON.stringify(models.allowedProviders) !== '["stub"]') {
+    problems.push("config/models.json must allow only the stub provider");
+  }
+  if (problems.length > 0) {
+    await rm(out, { recursive: true, force: true });
+    fail(`config/ is not safe to ship: ${problems.join("; ")}.`);
+  }
+}
 
 // the demo: the broken sample's recorded link results (no network involved)
 await copyFile(
@@ -37,11 +86,14 @@ await writeFile(
   `Built with Node.js ${version}. Needs Node.js ${MIN_NODE} or newer on the machine that runs it.\n`,
 );
 
-await writeFile(`${out}/start.cmd`, '@echo off\r\ncd /d "%~dp0"\r\nnode server.mjs .\r\n');
+await writeFile(
+  `${out}/start.cmd`,
+  '@echo off\r\ncd /d "%~dp0"\r\nnode server.mjs .\r\nif errorlevel 1 pause\r\n',
+);
 await writeFile(`${out}/start.sh`, '#!/bin/sh\ncd "$(dirname "$0")" && exec node server.mjs .\n');
 await writeFile(
   `${out}/start-demo.cmd`,
-  '@echo off\r\ncd /d "%~dp0"\r\nnode server.mjs . --app-config config/demo.app.json\r\n',
+  '@echo off\r\ncd /d "%~dp0"\r\nnode server.mjs . --app-config config/demo.app.json\r\nif errorlevel 1 pause\r\n',
 );
 await writeFile(
   `${out}/start-demo.sh`,
@@ -60,9 +112,9 @@ What it is
 
 Run it
   Windows:  double-click start.cmd   (or run it in a terminal)
-  Other:    ./start.sh
+  Other:    sh start.sh   (a copy may lose the executable bit, so run it through sh)
   Then open http://127.0.0.1:3100/ in a browser. Press Ctrl+C in the terminal to stop.
-  start-demo.cmd / start-demo.sh does the same with the broken sample's recorded link results.
+  start-demo.cmd / sh start-demo.sh does the same with the broken sample's recorded link results.
 
 Needs
   Node.js ${MIN_NODE} or newer. Nothing else: no install step, no internet, no accounts, no keys.
@@ -81,7 +133,9 @@ Settings (config/app.json)
   storage.ttlSeconds          how long an analysis is kept (the file store is emptied on start)
 
 Check the files
-  SHA256SUMS lists the hash of every file in this folder.
+  SHA256SUMS lists the hash of every file in this folder. It catches accidental corruption of a
+  copy. It does not prove who made the bundle (the list is not signed and sits beside the files),
+  so get the bundle from a source you trust.
   PowerShell:  Get-FileHash -Algorithm SHA256 server.mjs
 `,
 );
