@@ -3,17 +3,12 @@ paths:
   - "packages/engine/src/llm/**"
 ---
 
-# LLM layer rules
+# LLM layer rules (offline only, ADR-006)
 
-- Advisory only. Output findings are `source: "llm"`, have `confidence`, and are capped at `warning` unless a human promotes them. Nothing here may change the verdict.
-- Every finding must cite an exact span of the original HTML. After the model responds, verify the span exists (and that quoted text matches); drop the finding if not. Log drops to the raw data page.
-- Send structured extracts (links with anchor text, text blocks, alt text, rendered token variants), not raw HTML.
-- About four calls per analysis: (1) content + consistency, (2) links + landing pages, (3) alt text + accessibility, (4) fixes + summary. Don't add calls without a reason.
-- Responses are validated against zod schemas. Invalid JSON or a timeout means that stage is `skipped` and the run continues.
-- Provider is OpenRouter. Model and fallback chain come from config (`OPENROUTER_MODELS`), never hardcoded in logic. Back off on 429.
-- Cache by content hash (extract + prompt version + model).
-- Count every call; the raw page shows remaining daily budget (`LLM_DAILY_LIMIT`).
-- On/off toggle per analysis. Off means zero network calls to the provider.
-- Suggested fixes become Patches marked `source: "llm"` ("AI-suggested"), with reason and risk, shown as a preview in the review queue, never auto-applied. Refuse a fix whose range touches a protected region.
-- Prompt-retention policy is UNCONFIRMED: treat as sample-content-only. Never send real subscriber data. Never log full email HTML or keys.
-- Tests use mocked or recorded responses. No live provider calls in `npm run check`.
+- **There is no LLM in Phase 1 and no online provider, ever.** Do not add OpenRouter, the Anthropic API, OpenAI, Hugging Face or any hosted client, SDK, router or key. Hosted models retain prompts, which is against the owner's terms.
+- `config/models.json` allows only `stub` (recorded responses, used by tests). `ModelsConfigSchema` rejects every online provider and any `local` provider whose `baseUrl` is not loopback or a private address. A model entry must be marked `runsLocally`.
+- A locally hosted model is a later owner decision. Until the owner approves a runtime and where its weights come from, build nothing beyond the seam.
+- The `llm` stage reads "skipped" while no model is configured. A failed or absent stage never changes the report.
+- If a model is ever added, these guardrails apply: advisory only (`source: "llm"`, `confidence`, capped at `warning`, never changes the verdict); every finding cites an exact span of the original HTML that is verified, otherwise dropped; suggested fixes are Patches with `origin: "llm"` ("AI-suggested"), previewed, never auto-applied, refused if the range touches a protected region; responses validated against zod schemas; cache by content hash; send structured extracts, not raw HTML; never log full email HTML.
+- Only `src/network/` may open a socket. The `llm/` module must not import any network module (an architecture test enforces this); a future local provider would talk to loopback through the network module.
+- Tests use the stub and recorded responses. `npm run check` makes no network call.

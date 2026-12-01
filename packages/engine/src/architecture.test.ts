@@ -45,3 +45,41 @@ describe("architecture rules (CLAUDE.md hard rules 1 and 12)", () => {
     }
   });
 });
+
+describe("offline by construction (ADR-006)", () => {
+  const inNetworkModule = (f: string) => /^network\//.test(rel(f));
+  const outside = files.filter((f) => !inNetworkModule(f));
+
+  const NETWORK_MODULES =
+    /^(node:)?(http|https|http2|net|tls|dns|dgram|child_process|undici|axios|got|node-fetch|ws|socket\.io(-client)?)(\/.*)?$/;
+  const NETWORK_CALLS =
+    /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\bsendBeacon\b/;
+
+  it("no source file outside src/network/ imports a network or process module", () => {
+    for (const f of outside) {
+      for (const i of importsOf(f)) expect(i, rel(f)).not.toMatch(NETWORK_MODULES);
+    }
+  });
+
+  it("no source file outside src/network/ calls fetch or opens a socket-like API", () => {
+    for (const f of outside) {
+      const code = readFileSync(f, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1");
+      expect(code, rel(f)).not.toMatch(NETWORK_CALLS);
+    }
+  });
+
+  it("nothing outside src/network/ imports the network module", () => {
+    for (const f of outside) {
+      for (const i of importsOf(f)) expect(i, rel(f)).not.toMatch(/(^|\/)network(\/|$)/);
+    }
+  });
+
+  it("the engine declares no HTTP client dependency", () => {
+    const pkg = JSON.parse(readFileSync(join(srcDir, "../package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    for (const dep of Object.keys(pkg.dependencies ?? {})) expect(dep).not.toMatch(NETWORK_MODULES);
+  });
+});
