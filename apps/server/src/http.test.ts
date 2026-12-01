@@ -447,6 +447,8 @@ describe("overrides, fixes and export", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
     const page = await r.text();
     expect(page).toContain("NO-GO");
+    expect(page).toMatch(/blockers? must be fixed or marked OK|No blockers remain/);
+    expect(page).toContain("Most important:");
     expect(page).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(page).not.toMatch(/<script|<img|onerror=y>/);
     expect(page).not.toMatch(/https?:\/\/(?!www\.w3\.org)[^\s"'<]*\.(js|css|png|woff2?)/);

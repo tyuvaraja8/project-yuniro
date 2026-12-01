@@ -2,6 +2,7 @@ export * from "./schema/index.js";
 export * from "./parser/index.js";
 export * from "./patch/index.js";
 export * from "./verdict/index.js";
+export * from "./summary/summary.js";
 export * from "./analyze.js";
 export * from "./config/brand.js";
 export * from "./config/app.js";

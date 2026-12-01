@@ -5,6 +5,7 @@ import { Breakdown, Blockers, MarkedOk, Warnings } from "./components/Findings.j
 import { AppliedChanges, ReviewQueue } from "./components/Fixes.js";
 import { HtmlView, Preview } from "./components/Html.js";
 import { Progress } from "./components/Progress.js";
+import { Summary } from "./components/Summary.js";
 import { useSession } from "./session.js";
 
 type Page = "analyze" | "queue" | "applied";
@@ -257,6 +258,7 @@ export function App({ api }: { api: Api }) {
             {analysis && (
               <>
                 <Banner analysis={analysis} finished={state.finished} />
+                <Summary analysis={analysis} />
                 <Progress analysis={analysis} {...(health ? { health } : {})} />
                 <Blockers analysis={analysis} patches={state.patches} actions={actions} />
                 <MarkedOk analysis={analysis} actions={actions} />

@@ -35,7 +35,14 @@ function make(checker: LinkChecker = createRecordedChecker(recorded)) {
 }
 const req = { html, subject, preheader, profile: "sfmc" as const, llm: false };
 
-async function run(checker?: LinkChecker, r = req) {
+type RunRequest = {
+  html: string;
+  subject?: string;
+  preheader?: string;
+  profile: "sfmc";
+  llm: boolean;
+};
+async function run(checker?: LinkChecker, r: RunRequest = req) {
   const { service } = make(checker);
   const { id, done } = await service.create(r);
   await done;
@@ -179,6 +186,32 @@ describe("what the screens read", () => {
     await service.applyPatches(id, [a!.id]);
     await service.applyPatches(id, [b!.id]);
     expect((await service.get(id)).appliedOrder).toEqual([c!.id, a!.id, b!.id]);
+  });
+});
+
+describe("the plain-English summary", () => {
+  it("is written from the deterministic findings and follows the verdict as it changes", async () => {
+    const { service, id, analysis } = await run(createOffChecker());
+    const n = analysis!.verdict.openBlockers.length;
+    expect(analysis!.summary.headline).toBe(
+      `${n} blockers must be fixed or marked OK before this email can go.`,
+    );
+    expect(analysis!.summary.points[0]).toMatch(/^Most important: /);
+    for (const b of [...analysis!.verdict.openBlockers]) await service.setOverride(id, b, "ok");
+    const after = await service.get(id);
+    expect(after.summary.headline).toMatch(/^No blockers remain, so this email can go\./);
+    expect(after.summary.points.join(" ")).toContain(`${n} findings were marked OK by a person.`);
+  });
+
+  it("is the same for the same input (AC-3)", async () => {
+    const a = (await run(createOffChecker())).analysis!;
+    const b = (await run(createOffChecker())).analysis!;
+    expect(a.summary).toEqual(b.summary);
+  });
+
+  it("says subject and preheader were skipped when they are not given", async () => {
+    const { analysis } = await run(createOffChecker(), { html, profile: "sfmc", llm: false });
+    expect(analysis!.summary.points.join(" ")).toContain("No subject or preheader was given");
   });
 });
 

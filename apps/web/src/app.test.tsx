@@ -322,6 +322,29 @@ describe("the analyze page", () => {
   });
 });
 
+describe("the summary", () => {
+  it("shows the server's plain-English summary under the banner", async () => {
+    const analysis = makeAnalysis({
+      summary: {
+        headline: "No blockers remain, so this email can go.",
+        points: ["No link was checked."],
+      },
+    });
+    const root = mount(fake(analysis).api);
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelector(".summary .headline")!.textContent).toBe(
+      "No blockers remain, so this email can go.",
+    );
+    expect(root.querySelector(".summary li")!.textContent).toBe("No link was checked.");
+  });
+
+  it("shows nothing while the server has not written one yet", async () => {
+    const root = mount(fake(makeAnalysis()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.querySelector(".summary")).toBeNull();
+  });
+});
+
 describe("the review queue and applied changes", () => {
   it("says so when there is no analysis yet", () => {
     const root = mount(fake(makeAnalysis()).api, "#/queue");

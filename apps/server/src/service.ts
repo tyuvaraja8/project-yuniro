@@ -4,6 +4,7 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  buildSummary,
   clearOverride,
   dismissPatch,
   linkRequestsFor,
@@ -139,6 +140,16 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       overrides: s.overrides,
       verdict: s.verdict ?? PROVISIONAL,
       ranking: s.ranking,
+      summary: buildSummary({
+        verdict: s.verdict ?? PROVISIONAL,
+        findings: s.findings,
+        ranking: s.ranking,
+        links: s.links,
+        overrides: s.overrides,
+        notProvided: (["subject", "preheader"] as const).filter(
+          (k) => (s.input[k] ?? "").trim() === "",
+        ),
+      }),
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
