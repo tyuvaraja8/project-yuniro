@@ -14,7 +14,7 @@ Email Pre-Flight QA is a pre-send gate: someone pastes finished HTML and gets a 
 
 **Delivery shape.** A demo first, built so storage, queues and an API consumer can be added later without changing the check engine.
 
-**Offline by design (owner decision, 2026-12-01, ADR-006).** The finished product runs completely offline: no email content, no URL, no telemetry and no model prompt leaves the machine it runs on. There is no online LLM, no cloud store and no cloud host. The one feature that could cause network traffic, live link checking, is an opt-in mode that is off in the shipped configuration.
+**Offline by design (owner decision, 2026-12-01, ADR-006).** The finished product runs completely offline: no email content, no URL, no telemetry and no model prompt leaves the machine it runs on. There is no online LLM, no cloud store and no cloud host. The one feature that causes network traffic, live link checking, is on in the shipped configuration (amended 2026-12-02) and requests only the web addresses found in the email; set it to off for none.
 
 |  | In scope | Out of scope |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Three choices are fixed; everything else is a default or a proposal the owner ca
 
 ## 4. Architecture
 
-The system is one self-hosted TypeScript app (a single Node.js process) around a standalone check engine; the browser, the API and the engine each have one job, and email content never leaves the host. Live link fetching is an optional module that is off by default.
+The system is one self-hosted TypeScript app (a single Node.js process) around a standalone check engine; the browser, the API and the engine each have one job, and email content never leaves the host. Live link fetching is a module that is on in the shipped configuration and can be switched off.
 
 &#91;embedded content: system architecture · 3 layers, no external services (ADR-006)\]
 
@@ -760,7 +760,7 @@ Every question from the first draft is resolved. The two that were open (LLM dat
 | Input size limit | 2 MB | 2, 6, 14 |
 | Hosting and state | Self-hosted Node.js process; in-memory session state by default, optional local file store; no Vercel, Upstash or other cloud service (ADR-006) | 3, 4, 6, 14, 16, 20 |
 | LLM provider | None in Phase 1; no online provider or router is ever allowed (ADR-006) | 3, 10 |
-| Offline operation | The product makes no outbound connection by default; live link checking is an explicit opt-in mode (ADR-006) | 9, 14, 15, 20 |
+| Offline operation | The email never leaves the machine; live link checking is on by default and requests only link addresses, and can be switched off (ADR-006, amended 2026-12-02) | 9, 14, 15, 20 |
 
 ### Still open
 
@@ -1105,7 +1105,7 @@ The engine finds `spanText` in the original HTML and computes the offsets itself
 | Unverified | A link the system could not check (bot protection, timeout, or an unresolvable token); never a blocker |
 | Blast radius | How much of the email a problem affects; used to rank blockers |
 | Extract | The structured pieces of the email (links, text blocks, alt text) sent to a model (if one is ever added) instead of raw HTML |
-| Offline mode | The product makes no outbound network connection: no cloud service, no online model, no telemetry. Link checking is off by default and live checking is an explicit opt-in |
+| Offline mode | The product makes no outbound network connection: no cloud service, no online model, no telemetry. Live link checking is on by default (amended 2026-12-02) and can be switched off |
 | Link-check mode | `off` (no requests), `recorded` (results read from a file) or `live` (real requests, opt-in) |
 | SFMC | Salesforce Marketing Cloud |
 | SSE | Server-Sent Events, the one-way stream used for progress and findings |

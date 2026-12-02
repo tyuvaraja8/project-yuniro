@@ -1,6 +1,6 @@
 # Architecture (condensed from the design doc, Nov 30 2026)
 
-Original: `docs/source/Email_Pre-Flight_QA_Design.pdf`. If this file and the PDF disagree, the PDF wins; fix this file. **One exception: SPEC.md ADR-006 (2026-12-01) overrides the PDF wherever it describes online services.** The product runs completely offline: no online LLM, no Redis or cloud store, no Vercel; live link checking is an opt-in mode that is off by default.
+Original: `docs/source/Email_Pre-Flight_QA_Design.pdf`. If this file and the PDF disagree, the PDF wins; fix this file. **One exception: SPEC.md ADR-006 (2026-12-01) overrides the PDF wherever it describes online services.** The product runs completely offline: no online LLM, no Redis or cloud store, no Vercel; live link checking is on by default (amended 2026-12-02) and requests only the email's web addresses; set it to off for no outbound request.
 Tags: **[decided]** from the owner, **[default]** stated default, **[my call]** author assumption awaiting confirmation.
 
 ## 1. What it is
