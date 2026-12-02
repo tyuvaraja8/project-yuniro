@@ -5,6 +5,8 @@ import {
   analyze,
   applyPatches,
   buildAutoFixes,
+  effectiveSampleRecord,
+  type RecordEntry,
   buildGuidedPatch,
   guidedKindOf,
   guidedOffers,
@@ -167,6 +169,8 @@ export interface AnalysisService {
 export interface AutoFixOutcome {
   proposed: PatchView[];
   skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+  /** The sample record whose values filled in fallbacks (the brand's own over the built-in ones). */
+  record: RecordEntry[];
 }
 
 export interface DemoSample {
@@ -875,6 +879,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
             preview: { before: p.expected, after: p.replacement },
           })),
           skipped,
+          record: effectiveSampleRecord(brandOf(s)),
         };
       }),
 

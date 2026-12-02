@@ -37,6 +37,7 @@ let guidedAnswer: (value: string) => PatchView | { message: string } = () => ({
 let autoAnswer: {
   proposed: PatchView[];
   skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+  record?: Array<{ name: string; value: string }>;
 } = {
   proposed: [],
   skipped: [],
@@ -1194,6 +1195,26 @@ describe("Auto fixes", () => {
     expect(f.calls.some((c) => c[0] === "apply")).toBe(false);
     expect(note.textContent).toMatch(/1 suggested/i);
     expect(note.textContent).toMatch(/1 .*left for you/i);
+  });
+
+  it("lists the sample record the default values came from, and offers a way to the review queue", async () => {
+    autoAnswer = {
+      proposed: [suggestion],
+      skipped: [],
+      record: [{ name: "FirstName", value: "there" }],
+    };
+    const f = fake(scenario(), [suggestion]);
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.querySelector(".sample-record")).toBeNull();
+    buttons(root, "Auto fixes")[0]!.click();
+    const panel = await waitFor(
+      () => root.querySelector(".sample-record") as HTMLElement | null,
+      "the record panel",
+    );
+    expect(panel.textContent).toContain("FirstName");
+    expect(panel.textContent).toContain("there");
+    await waitFor(() => buttons(root, "Review all fixes")[0], "the review button");
   });
 
   it("a row with a suggestion shows it as a previewed fix with Fix, and still lets the person use their own value", async () => {

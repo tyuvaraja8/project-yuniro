@@ -1,3 +1,4 @@
+import { ampscriptFallbackAt } from "../checks/tokens.js";
 import { isVagueLinkText } from "../checks/a11y.js";
 import { contrastRatio, parseColor } from "../checks/color.js";
 import { looksLikeAddress } from "../checks/compliance.js";
@@ -390,22 +391,32 @@ function buildInDoc(
 
   if (kind === "fallback") {
     // the one edit allowed to replace protected text: exactly one `%%Name%%` token, by itself
-    const token = doc.regions.find(
+    const region = doc.regions.find(
       (r) =>
-        r.kind === "token" &&
+        (r.kind === "token" || r.kind === "inlineAmp") &&
         r.closed &&
         r.start === finding.span.start &&
         r.end === finding.span.end,
     );
-    if (!token || !token.name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(token.name)) {
+    const wrapper =
+      region?.kind === "inlineAmp"
+        ? ampscriptFallbackAt(doc, region.start, doc.html.slice(region.start + 3, region.end - 3))
+        : undefined;
+    if (region?.kind === "inlineAmp" && wrapper) {
+      start = region.start;
+      end = region.end;
+      replacement = `%%=${wrapper.wrap(typed)}=%%`;
+      reason = `Show "${typed}" when ${wrapper.key} is empty.`;
+    } else if (region?.kind === "token" && region.name && /^[A-Za-z_]\w*$/.test(region.name)) {
+      start = region.start;
+      end = region.end;
+      replacement = `%%=IIF(Empty(AttributeValue("${region.name}")), "${typed}", AttributeValue("${region.name}"))=%%`;
+      reason = `Show "${typed}" when ${region.name} is empty.`;
+    } else {
       return refuse(
-        "This is not a simple personalization token (%%Name%%), so a fallback can not be added here. Edit it in your source.",
+        "This output is not a single value (a personalization string, a variable or a data lookup), so a fallback can not be added here. Edit it in your source.",
       );
     }
-    start = token.start;
-    end = token.end;
-    replacement = `%%=IIF(Empty(AttributeValue("${token.name}")), "${typed}", AttributeValue("${token.name}"))=%%`;
-    reason = `Show "${typed}" when ${token.name} is empty.`;
     targetsRegion = true;
   } else if (kind === "linktext") {
     const link = doc.links.find(

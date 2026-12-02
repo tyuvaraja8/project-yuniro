@@ -20,6 +20,8 @@ export interface SessionState {
   busy: boolean;
   error?: string;
   notice?: string;
+  /** The sample record the last Auto fixes run drew its default values from. */
+  record?: Array<{ name: string; value: string }>;
 }
 
 const messageOf = (e: unknown): string =>
@@ -211,6 +213,7 @@ export function useSession(api: Api, initialId?: string) {
     autoFixes: () =>
       act(async (id) => {
         const out = await api.autoFixes(id);
+        if (out.record) setState((p) => ({ ...p, record: out.record }));
         const n = out.proposed.length;
         const left = out.skipped.length;
         if (n === 0) {

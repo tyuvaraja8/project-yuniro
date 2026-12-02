@@ -595,6 +595,13 @@ describe("Auto fixes: suggested values for everything that has one", () => {
     expect(out.skipped.some((s) => s.reason.length > 10)).toBe(true); // %%OrderId%% has no default
   });
 
+  it("tells the screen which sample record supplied the default values", async () => {
+    const { service, id } = await run();
+    const out = await service.autoFixes(id);
+    expect(out.record.find((e) => e.name.toLowerCase() === "firstname")?.value).toBe("there");
+    expect(out.record.every((e) => e.name !== "" && e.value !== "")).toBe(true);
+  });
+
   it("shows each proposal on its finding's row, so the screen can offer Fix instead of a blank form", async () => {
     const { service, id } = await run();
     const before = await service.get(id);

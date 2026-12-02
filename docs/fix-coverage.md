@@ -20,7 +20,7 @@ instead. Four ways, from least to most effort:
 | LINK-007, 008, 009, 010, 011 | Suspicious, mismatched, broken, redirecting or "not found" link | (010 where safe) | | a web address | |
 | LINK-012 | Link could not be verified | | | | information only |
 | UTM-001 / 002 / 003 | Missing, differing or oddly cased UTM values | yes | | | |
-| TOK-001 | Personalization with no fallback | with a brand default | the brand default, or "there" for a first name | a fallback | an AMPscript output that is not a plain token |
+| TOK-001 | Personalization with no fallback | yes, when the field has a default (the brand's own, or the built-in sample record: first name, tier, city and similar) | the same defaults, as a previewed edit | a fallback | an output that is not a single value (Concat, FormatDate, a calculation), or a field with no stand-in (order number, balance, surname) |
 | TOK-002 | Unclosed or malformed code | | | | yes (the fix is a guess) |
 | SUBJ-001 / 002 | Subject too long | | a shorter subject | a new subject | |
 | SUBJ-003 | Shouting, repeated punctuation, token in subject | | sentence case, one mark | a new subject | |
@@ -38,7 +38,16 @@ instead. Four ways, from least to most effort:
 | SPAM-001 | Trigger phrase | | | wording (the phrase's text) | image-heavy and link-density findings |
 | SPAM-002 | Email close to Gmail's clipping size | | | | yes (shorten the email) |
 | CONS-001 | Offer differs between subject, preheader and body | | | the subject or preheader form | |
-| CONS-002 | Weekday does not match its date | | | wording (the date), or the subject or preheader form | |
+| CONS-002 | Weekday does not match its date | | the weekday the calendar says (the date is kept) | wording (the date), or the subject or preheader form | |
+
+## The sample record
+
+Auto fixes and the automatic TOK-001 fix share one list of stand-in values (`config/sample-record.ts`),
+shown on screen under the Auto fixes button. Only fields with a natural stand-in are listed; anything
+that must be real (an order number, a balance, a surname, a promo code) is deliberately absent, so it
+is reported and never papered over. A brand's `tokenDefaults` win over the built-in values, matched
+ignoring case, spaces, underscores and hyphens. A value that could break an AMPscript string (quotes,
+backslash, angle brackets, line breaks, `%%`) is ignored.
 
 ## What is left without an in-tool fix, and why
 

@@ -261,3 +261,30 @@ describe("review fixes: safer suggestions", () => {
     expect(patch?.replacement).toBe('href="https://www.example.com/p?a=1&amp;b=2"');
   });
 });
+
+describe("buildAutoFixes: a weekday that does not match its date", () => {
+  const fix = (body: string) => {
+    const html = page(body);
+    const report = analyze({ html, brand, links: [] });
+    return buildAutoFixes(parse(html, sfmcProfile), report.findings, ctx()).patches.find(
+      (p) => p.reason.includes("Friday") || p.reason.includes("Fri"),
+    );
+  };
+
+  it("corrects the weekday word and leaves the date alone", () => {
+    expect(fix("<p>Join us Saturday, March 14, 2025 at noon.</p>")?.replacement).toBe(
+      "Friday, March 14, 2025",
+    );
+  });
+
+  it("keeps a short form short", () => {
+    expect(fix("<p>Join us Sat, Mar 14, 2025 at noon.</p>")?.replacement).toBe("Fri, Mar 14, 2025");
+  });
+
+  it("does nothing when the weekday is right", () => {
+    const html = page("<p>Join us Friday, March 14, 2025 at noon.</p>");
+    const report = analyze({ html, brand, links: [] });
+    const out = buildAutoFixes(parse(html, sfmcProfile), report.findings, ctx());
+    expect(out.patches.some((p) => p.replacement.includes("March 14"))).toBe(false);
+  });
+});

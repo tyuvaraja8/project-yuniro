@@ -390,6 +390,15 @@ td {
   margin: 12px 0;
 }
 
+.sample-record {
+  margin: 0 0 12px;
+}
+.sample-record th {
+  text-align: left;
+  font-weight: 600;
+  padding-right: 16px;
+}
+
 /* AI rundown */
 .rundown {
   margin-top: 8px;

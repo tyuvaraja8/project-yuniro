@@ -387,7 +387,32 @@ export function App({ api }: { api: Api }) {
                       Fills in a suggested value wherever one can be worked out. Nothing is applied
                       until you accept it.
                     </span>
+                    {state.patches.some((p) => p.state === "proposed") && (
+                      <button type="button" onClick={() => go("queue")}>
+                        Review all fixes
+                      </button>
+                    )}
                   </div>
+                )}
+                {state.record && state.record.length > 0 && (
+                  <details class="sample-record">
+                    <summary>Sample record used for default values ({state.record.length})</summary>
+                    <p class="muted">
+                      A simulated subscriber record. When a personalization has no fallback, Auto
+                      fixes shows the value for that field when the real one is empty. Your brand
+                      file can change any of them.
+                    </p>
+                    <table>
+                      <tbody>
+                        {state.record.map((e) => (
+                          <tr key={e.name}>
+                            <th scope="row">{e.name}</th>
+                            <td>{e.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
                 )}
                 <Blockers analysis={analysis} patches={state.patches} actions={actions} />
                 <MarkedOk analysis={analysis} actions={actions} />

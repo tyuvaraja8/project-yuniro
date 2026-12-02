@@ -50,6 +50,8 @@ export interface DemoSample {
 export interface AutoFixOutcome {
   proposed: PatchView[];
   skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+  /** The sample record used for default values; absent from an older server. */
+  record?: Array<{ name: string; value: string }>;
 }
 
 export interface ProfileInfo {

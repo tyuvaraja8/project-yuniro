@@ -1,3 +1,5 @@
+import { ampscriptFallbackAt } from "../checks/tokens.js";
+import { defaultFor } from "../config/sample-record.js";
 import type { BrandConfig } from "../config/brand.js";
 import { contrastRatio, parseColor } from "../checks/color.js";
 import { decodeEntities } from "../checks/linkinfo.js";
@@ -65,10 +67,6 @@ const lastSegment = (path: string): string => {
   return parts[parts.length - 1] ?? "";
 };
 
-const BUILTIN_FALLBACKS: ReadonlyArray<[RegExp, string]> = [
-  [/^(first[_ ]?name|fname|given[_ ]?name|subscriber[_ ]?first[_ ]?name)$/i, "there"],
-];
-
 function linkOf(doc: ParsedDocument, f: Finding) {
   return doc.links.find((l) => within(l.href, f.span));
 }
@@ -127,16 +125,19 @@ function linkTextFromAddress(doc: ParsedDocument, f: Finding): string | undefine
 }
 
 function tokenFallback(doc: ParsedDocument, f: Finding, brand: BrandConfig): string | undefined {
-  const token = doc.regions.find(
-    (r) => r.kind === "token" && r.start === f.span.start && r.end === f.span.end,
+  const region = doc.regions.find(
+    (r) =>
+      (r.kind === "token" || r.kind === "inlineAmp") &&
+      r.start === f.span.start &&
+      r.end === f.span.end,
   );
-  const name = token?.name;
-  if (!name) return undefined;
-  const own = Object.entries(brand.tokenDefaults).find(
-    ([k]) => k.toLowerCase() === name.toLowerCase(),
-  );
-  if (own) return own[1];
-  return BUILTIN_FALLBACKS.find(([re]) => re.test(name))?.[1];
+  if (!region) return undefined;
+  const name =
+    region.kind === "token"
+      ? region.name
+      : ampscriptFallbackAt(doc, region.start, doc.html.slice(region.start + 3, region.end - 3))
+          ?.key;
+  return name ? defaultFor(brand, name) : undefined;
 }
 
 function shorterSubject(subject: string | undefined, limit: number): string | undefined {
@@ -222,6 +223,23 @@ export function suggestField(
     : undefined;
 }
 
+/**
+ * The date phrase with its weekday corrected ("Friday, March 14, 2025" that is really a Friday keeps
+ * its day; a wrong one gets the day the calendar says). Only the leading weekday word changes, in the
+ * same short or long form the email used. The date itself is never touched: the engine can not know
+ * which of the two was meant, so the fix is previewed and is a suggestion, not a certainty.
+ */
+function correctedWeekday(finding: Finding): string | undefined {
+  const text = finding.evidence?.text;
+  const expected = finding.evidence?.expected;
+  if (typeof text !== "string" || typeof expected !== "string") return undefined;
+  const m = /^([A-Za-z]+)/.exec(text);
+  if (!m) return undefined;
+  const word = m[1] as string;
+  const short = word.length <= 5; // every full weekday name is longer than that
+  return (short ? expected.slice(0, 3) : expected) + text.slice(word.length);
+}
+
 /** A suggested value for this finding, or undefined when only a person can say. */
 export function suggestValue(
   doc: ParsedDocument,
@@ -293,11 +311,11 @@ export function buildAutoFixes(
       skip(f, `The ${kind} is changed with its own form.`);
       continue;
     }
-    if (kind === "text") {
+    if (kind === "text" && f.ruleId !== "CONS-002") {
       skip(f, "Only a person can write the replacement wording.");
       continue;
     }
-    const value = suggestValue(doc, f, ctx);
+    const value = f.ruleId === "CONS-002" ? correctedWeekday(f) : suggestValue(doc, f, ctx);
     if (value === undefined) {
       skip(f, "There is no safe default for this one: a person has to type the value.");
       continue;

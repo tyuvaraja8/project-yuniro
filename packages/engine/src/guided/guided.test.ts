@@ -422,13 +422,22 @@ describe("personalization with no fallback: type the fallback", () => {
     expect(buildGuidedPatch(parse(html, sfmcProfile), f, value).ok).toBe(false);
   });
 
-  it("refuses an AMPscript output that is not a plain token, with a reason", () => {
+  it("wraps a single AMPscript value with the typed fallback", () => {
     const amp = page('<p>%%[ SET @n = AttributeValue("Name") ]%%Hi %%=v(@n)=%%</p>');
+    const f = analyze({ html: amp, links: [] }).findings.find((x) => x.ruleId === "TOK-001");
+    expect(f).toBeDefined();
+    const r = buildGuidedPatch(parse(amp, sfmcProfile), f!, "friend");
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.patch.replacement).toBe('%%=IIF(Empty(@n), "friend", @n)=%%');
+  });
+
+  it("refuses an AMPscript output that is not a single value, with a reason", () => {
+    const amp = page('<p>%%=Concat(AttributeValue("A"), "x")=%%</p>');
     const f = analyze({ html: amp, links: [] }).findings.find((x) => x.ruleId === "TOK-001");
     if (f) {
       const r = buildGuidedPatch(parse(amp, sfmcProfile), f, "friend");
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.message).toMatch(/personalization|token|AMPscript/i);
+      if (!r.ok) expect(r.message).toMatch(/single value|AMPscript/i);
     }
   });
 });

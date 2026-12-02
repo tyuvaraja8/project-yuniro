@@ -1,3 +1,4 @@
+import { brandNames, defaultFor } from "../config/sample-record.js";
 import type { ProtectedRegion } from "../parser/protected.js";
 import { insideAny, propose } from "./helpers.js";
 import type { Check, CheckContext, Proposal } from "./types.js";
@@ -22,7 +23,7 @@ interface Block {
   inner: string;
 }
 
-function blocksOf(ctx: CheckContext): Block[] {
+function blocksOf(ctx: Pick<CheckContext, "doc">): Block[] {
   return ctx.doc.regions
     .filter((r) => r.kind === "ampBlock" && r.closed)
     .map((region) => ({
@@ -106,24 +107,126 @@ class BlockIndex {
   }
 }
 
+const indexes = new WeakMap<object, BlockIndex>();
+function indexFor(doc: CheckContext["doc"]): BlockIndex {
+  let index = indexes.get(doc);
+  if (!index) {
+    index = new BlockIndex(blocksOf({ doc }));
+    indexes.set(doc, index);
+  }
+  return index;
+}
+
+/** True when the parenthesis that opens at `open` is closed by the LAST character (ignoring quoted text). */
+function closesAtEnd(expr: string, open: number): boolean {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < expr.length; i++) {
+    const c = expr[i] as string;
+    if (quote) {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth += 1;
+    else if (c === ")") {
+      depth -= 1;
+      if (depth === 0) return i === expr.length - 1;
+    }
+  }
+  return false;
+}
+
+export interface FallbackWrapper {
+  /** The field the output reads (a variable name without @, a data column, an attribute name). */
+  key: string;
+  /** The output wrapped so an empty value shows `fallback` instead. */
+  wrap(fallback: string): string;
+}
+
+/**
+ * Like `ampscriptFallbackFor`, but a variable is keyed by the data it was last set from (so
+ * `SET @location = AttributeValue("ShippingAddress")` is a shipping address, not a store), and is not
+ * wrapped at all when that source can not be read.
+ */
+export function ampscriptFallbackAt(
+  doc: CheckContext["doc"],
+  position: number,
+  raw: string,
+): FallbackWrapper | undefined {
+  const shape = ampscriptFallbackFor(raw);
+  const variable = /^(?:v\s*\(\s*(@\w+)\s*\)|(@\w+))$/i.exec(raw.trim());
+  if (!shape || !variable) return shape;
+  const name = (variable[1] ?? variable[2]) as string;
+  const rhs = indexFor(doc).lastAssignment(position, name);
+  if (rhs === undefined || /^\s*(?:v\s*\(\s*)?@/i.test(rhs)) return undefined;
+  const source = ampscriptFallbackFor(rhs.trim());
+  return source ? { key: source.key, wrap: shape.wrap } : undefined;
+}
+
+/**
+ * Recognize a single value an AMPscript output shows (a variable, an attribute, a lookup or a field
+ * of a row) and say how to wrap it in IIF(Empty(...)). Anything else (a function that builds text, a
+ * calculation, two things in a row) is not wrapped: it is reported, and a person decides.
+ */
+export function ampscriptFallbackFor(raw: string): FallbackWrapper | undefined {
+  const expr = raw.trim();
+  const variable = /^(?:v\s*\(\s*(@\w+)\s*\)|(@\w+))$/i.exec(expr);
+  const wrapAround = (key: string, value: string): FallbackWrapper => ({
+    key,
+    wrap: (fallback) => `IIF(Empty(${value}), "${fallback}", ${value})`,
+  });
+  if (variable) {
+    const name = (variable[1] ?? variable[2]) as string;
+    return wrapAround(name.slice(1), name);
+  }
+  const attribute = /^AttributeValue\s*\(\s*(["'])([^"']+)\1\s*\)$/i.exec(expr);
+  if (attribute) return wrapAround(attribute[2] as string, expr);
+  const open = expr.indexOf("(");
+  if (open < 0 || !closesAtEnd(expr, open)) return undefined;
+  const lookup = /^Lookup\s*\(\s*(["'])[^"']+\1\s*,\s*(["'])([^"']+)\2\s*,/i.exec(expr);
+  if (lookup) return wrapAround(lookup[3] as string, expr);
+  const field = /^Field\s*\(\s*[^,()]+,\s*(["'])([^"']+)\1\s*\)$/i.exec(expr);
+  if (field) return wrapAround(field[2] as string, expr);
+  return undefined;
+}
+
 function fallbackFix(ctx: CheckContext, region: ProtectedRegion): Proposal["fixes"] {
-  const name = region.name;
-  if (!name) return undefined;
-  const entry = Object.entries(ctx.brand.tokenDefaults).find(
-    ([k]) => k === name || k.toLowerCase() === name.toLowerCase(),
-  );
-  if (!entry) return undefined;
-  const fallback = entry[1];
-  if (fallback.includes('"') || fallback.includes("\n")) return undefined;
-  return [
-    {
-      start: region.start,
-      end: region.end,
-      replacement: `%%=IIF(Empty(AttributeValue("${name}")), "${fallback}", AttributeValue("${name}"))=%%`,
-      reason: `Show "${fallback}" when ${name} is empty.`,
-      risk: "low",
-    },
-  ];
+  if (region.kind === "token") {
+    const name = region.name;
+    if (!name) return undefined;
+    const fallback = defaultFor(ctx.brand, name);
+    if (fallback === undefined) return undefined;
+    return [
+      {
+        start: region.start,
+        end: region.end,
+        replacement: `%%=IIF(Empty(AttributeValue("${name}")), "${fallback}", AttributeValue("${name}"))=%%`,
+        reason: `Show "${fallback}" when ${name} is empty.`,
+        risk: brandNames(ctx.brand, name) ? "low" : "medium",
+      },
+    ];
+  }
+  if (region.kind === "inlineAmp" && region.closed) {
+    const wrapper = ampscriptFallbackAt(
+      ctx.doc,
+      region.start,
+      ctx.doc.html.slice(region.start + 3, region.end - 3),
+    );
+    if (!wrapper) return undefined;
+    const fallback = defaultFor(ctx.brand, wrapper.key);
+    if (fallback === undefined) return undefined;
+    return [
+      {
+        start: region.start,
+        end: region.end,
+        replacement: `%%=${wrapper.wrap(fallback)}=%%`,
+        reason: `Show "${fallback}" when ${wrapper.key} is empty.`,
+        risk: brandNames(ctx.brand, wrapper.key) ? "low" : "medium",
+      },
+    ];
+  }
+  return undefined;
 }
 
 function cannotDetermine(ctx: CheckContext, region: ProtectedRegion): Proposal {
@@ -150,7 +253,7 @@ export const tokenFallbackCheck: Check = {
   name: "token-fallback",
   run(ctx) {
     const out: Proposal[] = [];
-    const blocks = new BlockIndex(blocksOf(ctx));
+    const blocks = indexFor(ctx.doc);
     const urlSpans = urlAttributeSpans(ctx);
     for (const region of ctx.doc.regions) {
       if (insideAny(ctx.doc.comments, region.start, region.end)) continue;
