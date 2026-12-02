@@ -32,5 +32,7 @@ Built on branch `phase2-breadth` (see `docs/acceptance.md`, "Phase 2 exit gate")
 - [x] **P3-A Auto fixes**: one button proposes a suggested value for every finding that has one (deterministic, previewed, never overrides a typed value).
 - [x] **P3-B Tighter AI**: the demo AI sees only the findings and writes a short rundown (AI-suggested, never part of the verdict).
 - [x] **P3-C Seams**: second platform profile as a JSON file (`generic`), job queue interface, storage swap proven over memory and file stores, completion hook (drop folder).
+- [x] **P3-D Deterministic heuristics (Q2)**: CONS-001 (offer differs between subject, preheader and body) and CONS-002 (weekday does not match date).
+- [ ] **P3-E Remaining typed fixes**: preheader form, contrast color, heading order, layout-table role, postal address. Not built; every one of these findings can still be cleared with Mark as OK.
 - [ ] Later LLM (only with an approved local model): ask-the-report chat, override learning, reviewer handoff note
 - [ ] Real second ESP syntax (parser patterns from the profile), URL webhook, a database store (need owner choices; see `docs/phase3-outline.md`)
