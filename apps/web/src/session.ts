@@ -20,6 +20,8 @@ export interface SessionState {
   busy: boolean;
   error?: string;
   notice?: string;
+  /** The address named an analysis the server does not have (it restarted, or it expired). */
+  missing?: boolean;
   /** The sample record the last Auto fixes run drew its default values from. */
   record?: Array<{ name: string; value: string }>;
 }
@@ -72,7 +74,19 @@ export function useSession(api: Api, initialId?: string) {
         });
       } catch (e) {
         if (!mounted.current || current.current !== id || seq !== loadSeq.current) return;
-        setState((p) => ({ ...p, starting: false, error: messageOf(e) }));
+        const gone = e instanceof ApiError && e.status === 404;
+        if (gone) {
+          // an old link: stop listening for events that will never come
+          closeStream.current?.();
+          closeStream.current = null;
+          clearTimeout(timer.current);
+        }
+        setState((p) => ({
+          ...p,
+          starting: false,
+          error: messageOf(e),
+          ...(gone && !p.analysis ? { missing: true } : {}),
+        }));
       }
     },
     [api],

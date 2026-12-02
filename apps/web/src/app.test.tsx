@@ -374,6 +374,16 @@ describe("the analyze page", () => {
     const alert = await waitFor(() => root.querySelector("[role=alert]"), "the error");
     expect(alert.textContent).toContain("no longer exists");
   });
+
+  it("an address with an analysis the server no longer has loses its id, and the message stays", async () => {
+    const f = fake(makeAnalysis());
+    f.api.get = async () => {
+      throw new ApiError(404, { error: "not_found" });
+    };
+    const root = mount(f.api);
+    await waitFor(() => !window.location.hash.includes("id="), "the old id to leave the address");
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("no longer exists");
+  });
 });
 
 describe("the summary", () => {

@@ -260,6 +260,11 @@ export function App({ api }: { api: Api }) {
     if (route.id && route.id !== state.id) session.open(route.id);
   }, [route.id]);
 
+  // an address that names an analysis the server no longer has: drop the id, keep the message
+  useEffect(() => {
+    if (state.missing && route.id) window.location.hash = hashFor("analyze");
+  }, [state.missing, route.id]);
+
   const go = (page: Page): void => {
     window.location.hash = hashFor(page, state.id);
   };
