@@ -66,7 +66,12 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
     } catch {
       throw new Error("The demo model call failed (no connection).");
     }
-    if (!response.ok) throw new Error(`The demo model call failed (status ${response.status}).`);
+    if (!response.ok) {
+      // only the number is kept, so a caller can log it; the reply body is never read or passed on
+      throw Object.assign(new Error(`The demo model call failed (status ${response.status}).`), {
+        status: response.status,
+      });
+    }
     const text = await response.text();
     if (text.length > MAX_REPLY_CHARS) throw new Error("The demo model reply was too large.");
     let content: unknown;

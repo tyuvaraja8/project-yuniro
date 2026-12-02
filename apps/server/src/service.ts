@@ -360,7 +360,9 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           dropped: result.dropped,
           explained: explained.explanations.length,
           ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.status !== undefined ? { status: result.status } : {}),
           ...(explained.reason ? { explainReason: explained.reason } : {}),
+          ...(explained.status !== undefined ? { explainStatus: explained.status } : {}),
         });
         if (explained.explanations.length > 0) {
           // the explanations point into the text the model was shown; drop them if it changed

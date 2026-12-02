@@ -163,6 +163,17 @@ describe("the hosted demo client", () => {
     expect(text).toContain("401");
   });
 
+  it("puts the status number on the error so the caller can log it", async () => {
+    const { baseUrl } = await start(() => ({ status: 429, body: "{}" }));
+    const err = await provider(baseUrl)
+      .review(sample, { signal: signal() })
+      .then(
+        () => undefined,
+        (e: unknown) => e as Error & { status?: number },
+      );
+    expect(err?.status).toBe(429);
+  });
+
   it("does not follow a redirect to another host", async () => {
     const { baseUrl, seen } = await start(() => ({
       status: 302,
