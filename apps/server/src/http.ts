@@ -428,11 +428,21 @@ export function createApp(options: AppOptions): App {
       send(res, 200, await service.autoFixes(id));
       return "POST /api/analyses/:id/auto-fixes";
     }
-    if (method === "PUT" && rest.length === 1 && rest[0] === "subject") {
+    if (
+      method === "PUT" &&
+      rest.length === 1 &&
+      (rest[0] === "subject" || rest[0] === "preheader")
+    ) {
       const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;
       if (typeof value !== "string") throw invalid(["value"]);
-      send(res, 200, await service.changeSubject(id, value));
-      return "PUT /api/analyses/:id/subject";
+      send(
+        res,
+        200,
+        rest[0] === "subject"
+          ? await service.changeSubject(id, value)
+          : await service.changePreheader(id, value),
+      );
+      return `PUT /api/analyses/:id/${rest[0]}`;
     }
     if (rest[0] === "overrides" && rest.length === 2) {
       const findingId = decode(rest[1] as string);

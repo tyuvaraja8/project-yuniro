@@ -220,6 +220,8 @@ export function useSession(api: Api, initialId?: string) {
         }
         return `${n} suggested ${n === 1 ? "fix is" : "fixes are"} ready to review below or in the Review queue.${left > 0 ? ` ${left} left for you to fix by hand.` : ""}`;
       }),
+    changePreheader: (value: string) =>
+      act(async (id) => void (await api.changePreheader(id, value))),
     changeSubject: (value: string) => act(async (id) => void (await api.changeSubject(id, value))),
     guidedFix: async (
       findingId: string,

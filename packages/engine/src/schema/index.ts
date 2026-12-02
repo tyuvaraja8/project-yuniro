@@ -94,6 +94,14 @@ export const PatchSchema = z
     origin: SourceSchema,
     state: PatchStatusSchema,
     note: z.string().optional(),
+    /**
+     * The one platform system string (for example unsub_center_url) this patch is allowed to bring in.
+     * Any other protected syntax in the replacement is still refused.
+     */
+    allowsSystemString: z
+      .string()
+      .regex(/^[a-z0-9_]{1,64}$/)
+      .optional(),
   })
   .refine((p) => p.end >= p.start, { message: "patch end must not be before start" });
 export type Patch = z.infer<typeof PatchSchema>;
@@ -210,9 +218,24 @@ export type Explanation = z.infer<typeof ExplanationSchema>;
 export const GuidedOfferSchema = z.object({
   findingId: z.string().min(1),
   ruleId: z.string().min(1),
-  kind: z.enum(["url", "alt", "subject", "fallback", "text", "linktext", "size"]),
+  kind: z.enum([
+    "url",
+    "alt",
+    "subject",
+    "preheader",
+    "fallback",
+    "text",
+    "linktext",
+    "size",
+    "color",
+    "heading",
+    "address",
+    "unsubscribe",
+  ]),
   label: z.string(),
   hint: z.string(),
+  /** A suggested value for the subject or preheader form (worked out without reading the HTML). */
+  suggested: z.string().optional(),
   /** Id of a proposed (not applied) fix for this finding, when one exists (typed or suggested). */
   proposed: z.string().optional(),
 });
@@ -220,7 +243,7 @@ export type GuidedOfferShape = z.infer<typeof GuidedOfferSchema>;
 
 /** A change a person made to an input that is not HTML (the subject line), kept so it can be shown. */
 export const InputChangeSchema = z.object({
-  field: z.literal("subject"),
+  field: z.enum(["subject", "preheader"]),
   before: z.string().nullable(),
   after: z.string(),
   at: z.string(),

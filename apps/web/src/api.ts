@@ -125,6 +125,8 @@ export interface Api {
   guidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
   /** Replace the subject line (recorded; the checks run again). */
   changeSubject(id: string, value: string): Promise<{ verdict: Verdict }>;
+  /** Replace the preheader (recorded; the checks run again). */
+  changePreheader(id: string, value: string): Promise<{ verdict: Verdict }>;
   /** Propose a suggested value for every finding that has one (nothing is applied). */
   autoFixes(id: string): Promise<AutoFixOutcome>;
   sample(): Promise<Sample>;
@@ -176,6 +178,8 @@ export function createApi(env: ApiEnv): Api {
     profiles: () => call("/api/profiles"),
     demoSamples: () => call("/api/demo-samples"),
     autoFixes: (id) => call(`/api/analyses/${id}/auto-fixes`, { method: "POST" }, {}),
+    changePreheader: (id, value) =>
+      call(`/api/analyses/${id}/preheader`, { method: "PUT" }, { value }),
     changeSubject: (id, value) => call(`/api/analyses/${id}/subject`, { method: "PUT" }, { value }),
     guidedFix: (id, findingId, value) =>
       call(

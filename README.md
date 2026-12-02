@@ -88,6 +88,7 @@ are the samples the optional AI demo reads. Link checking stays off in the shipp
   previewed edit marked "medium risk, check it"; nothing is applied until you accept, and a value you typed
   yourself is never replaced. Where only a person can know, the finding is left and the reason is shown.
   No model is involved.
+- **Typed fixes for (almost) everything:** a finding with no automatic fix has a **Fix with your value** form that previews the exact change: web addresses, alt text, link text, text size and color, heading level, the postal address, the unsubscribe link, fallbacks, and wording for the subject, preheader and body. `docs/fix-coverage.md` lists every rule and how it can be fixed. **Mark as OK** (with a written reason) is the fallback.
 - **Platforms:** a platform is a JSON file in `config/profiles/` (`generic` is included; SFMC is built in).
   Add a file, restart, and it appears in the Platform picker. A profile holds lists such as system
   strings, shorteners and staging labels; it does not yet change the personalization syntax the parser reads.

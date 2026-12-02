@@ -7,6 +7,7 @@ import {
   currentToOriginal,
   dismissPatch,
   enclosingOriginalSpan,
+  insertionPointToOriginal,
   makePatch,
   originalToCurrent,
   type PatchState,
@@ -294,5 +295,135 @@ describe("enclosingOriginalSpan: a span in the current text, back in the origina
         expect(span.start).toBeLessThanOrEqual(span.end);
       }
     }
+  });
+});
+
+describe("a patch may introduce ONE named platform system string, and nothing else protected", () => {
+  const original = "<html><body><p>Hi</p></body></html>";
+  const at = original.indexOf("</body>");
+  const insert = (replacement: string, allowsSystemString?: string) =>
+    makePatch(original, {
+      id: "p1",
+      findingId: "f",
+      start: at,
+      end: at,
+      replacement,
+      reason: "r",
+      risk: "low",
+      origin: "rule",
+      ...(allowsSystemString ? { allowsSystemString } : {}),
+    });
+  const apply = (p: ReturnType<typeof insert>) =>
+    applyPatches(createPatchState(original, [], [p]), ["p1"]);
+
+  it("applies an insertion that carries exactly the string it names", () => {
+    const out = apply(
+      insert('<p><a href="%%unsub_center_url%%">Unsubscribe</a></p>', "unsub_center_url"),
+    );
+    expect(out.rejected).toEqual([]);
+    expect(out.state.current).toContain('<a href="%%unsub_center_url%%">Unsubscribe</a>');
+  });
+
+  it("still refuses the same text when the patch does not name it", () => {
+    expect(apply(insert('<a href="%%unsub_center_url%%">x</a>')).rejected[0]?.reason).toBe(
+      "protected-syntax",
+    );
+  });
+
+  it("refuses any other protected syntax next to the allowed string", () => {
+    for (const extra of ["%%other%%", "%%[ SET @a = 1 ]%%", "%%=Now()=%%", "<!--[if mso]>"]) {
+      const out = apply(insert(`<a href="%%unsub_center_url%%">x</a>${extra}`, "unsub_center_url"));
+      expect(out.rejected[0]?.reason, extra).toBe("protected-syntax");
+    }
+  });
+
+  it("refuses a patch that names one string but carries a different one", () => {
+    expect(
+      apply(insert('<a href="%%view_email_url%%">x</a>', "unsub_center_url")).rejected[0]?.reason,
+    ).toBe("protected-syntax");
+  });
+});
+
+describe("insertionPointToOriginal: a point just before text an applied edit kept as its tail", () => {
+  const original = "<html><body><p>Hi</p></body></html>";
+  const P = original.indexOf("</body>");
+  const first = (replacement: string, end = P + "</body>".length) => {
+    const base = createPatchState(
+      original,
+      [],
+      [
+        makePatch(original, {
+          id: "a",
+          findingId: "f",
+          start: P,
+          end,
+          replacement,
+          reason: "r",
+          risk: "low",
+          origin: "rule",
+        }),
+      ],
+    );
+    return applyPatches(base, ["a"]).state;
+  };
+
+  it("maps like currentToOriginal where that works", () => {
+    const state = first("<p>x</p></body>");
+    expect(insertionPointToOriginal(state, original.indexOf("<p>Hi"))).toBe(
+      original.indexOf("<p>Hi"),
+    );
+  });
+
+  it("maps the point before a kept closing tag back to where the edit began", () => {
+    const state = first("<p>addr</p></body>");
+    const at = state.current.lastIndexOf("</body>");
+    expect(currentToOriginal(state, at, "start")).toBeNull(); // strictly inside the text the edit wrote
+    expect(insertionPointToOriginal(state, at)).toBe(P);
+  });
+
+  it("does not guess for a point inside text the edit really wrote, or when the edit did not keep its tail", () => {
+    const state = first("<p>addr</p></body>");
+    expect(insertionPointToOriginal(state, state.current.indexOf("addr"))).toBeNull();
+    const rewritten = first("<footer>x</footer>");
+    expect(insertionPointToOriginal(rewritten, rewritten.current.indexOf("x"))).toBeNull();
+  });
+});
+
+describe("insertionPointToOriginal: a replacement that only happens to end with the original text", () => {
+  it("still puts the new insertion before that earlier edit, which applies cleanly", () => {
+    const original = "<p>ab</p>";
+    const at = original.indexOf("ab");
+    const base = createPatchState(
+      original,
+      [],
+      [
+        makePatch(original, {
+          id: "a",
+          findingId: "f",
+          start: at,
+          end: at + 2,
+          replacement: "xab",
+          reason: "r",
+          risk: "low",
+          origin: "rule",
+        }),
+      ],
+    );
+    const state = applyPatches(base, ["a"]).state; // <p>xab</p>
+    const point = insertionPointToOriginal(state, state.current.indexOf("ab"));
+    expect(point).toBe(at);
+    const ins = makePatch(original, {
+      id: "b",
+      findingId: "g",
+      start: point!,
+      end: point!,
+      replacement: "NEW",
+      reason: "r",
+      risk: "low",
+      origin: "rule",
+    });
+    const out = applyPatches({ ...state, patches: [...state.patches, ins] }, ["b"]);
+    expect(out.rejected).toEqual([]);
+    expect(out.state.current).toBe("<p>NEWxab</p>");
   });
 });

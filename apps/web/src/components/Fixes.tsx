@@ -130,13 +130,15 @@ export function AppliedChanges({
         <>
           {analysis.inputChanges.length > 0 && (
             <div class="input-changes">
-              <h2>Subject line</h2>
+              <h2>Subject line and preheader</h2>
               <ol class="applied-list">
                 {analysis.inputChanges.map((c, i) => (
                   <li key={`${c.at}-${i}`}>
-                    <p class="message">{i + 1}. Subject line changed.</p>
+                    <p class="message">
+                      {i + 1}. {c.field === "preheader" ? "Preheader" : "Subject line"} changed.
+                    </p>
                     <pre class="before" aria-label="Before">
-                      {c.before || "(no subject)"}
+                      {c.before || (c.field === "preheader" ? "(no preheader)" : "(no subject)")}
                     </pre>
                     <pre class="after" aria-label="After">
                       {c.after}

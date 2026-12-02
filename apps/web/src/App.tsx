@@ -280,9 +280,11 @@ export function App({ api }: { api: Api }) {
     guidedFix: session.guidedFix,
     subject: analysis?.input.subject ?? "",
     changeSubject: session.changeSubject,
+    preheader: analysis?.input.preheader ?? "",
+    changePreheader: session.changePreheader,
   };
   const suggestable = (analysis?.guided ?? []).some(
-    (g) => g.kind !== "subject" && g.kind !== "text",
+    (g) => g.kind !== "subject" && g.kind !== "preheader" && g.kind !== "text",
   );
 
   const needAnalysis = (

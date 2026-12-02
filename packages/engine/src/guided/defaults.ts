@@ -1,4 +1,5 @@
 import type { BrandConfig } from "../config/brand.js";
+import { contrastRatio, parseColor } from "../checks/color.js";
 import { decodeEntities } from "../checks/linkinfo.js";
 import { isApexHost } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
@@ -150,6 +151,77 @@ function shorterSubject(subject: string | undefined, limit: number): string | un
   return out === "" ? undefined : out;
 }
 
+/** Dark text for a light background, light text for a dark one: the first candidate that is readable. */
+function readableColor(finding: Finding): string | undefined {
+  const bg =
+    typeof finding.evidence?.background === "string"
+      ? parseColor(finding.evidence.background)
+      : null;
+  const required = typeof finding.evidence?.required === "number" ? finding.evidence.required : 4.5;
+  if (!bg || bg.a !== 1) return undefined;
+  const light = bg.r * 0.299 + bg.g * 0.587 + bg.b * 0.114 > 140;
+  for (const candidate of light ? ["#222222", "#000000"] : ["#ffffff", "#f5f5f5"]) {
+    const rgb = parseColor(candidate);
+    if (rgb && contrastRatio(rgb, bg) >= required) return candidate;
+  }
+  return undefined;
+}
+
+/** The level that keeps the outline in order: one below the heading above it. */
+function nextHeadingLevel(doc: ParsedDocument, finding: Finding): string | undefined {
+  const at = doc.headings.findIndex((h) => h.tag.start === finding.span.start);
+  const prev = at > 0 ? (doc.headings[at - 1] as { level: number }).level : undefined;
+  return prev === undefined || prev >= 6 ? undefined : String(prev + 1);
+}
+
+/** The platform's own unsubscribe string, when it has one (SFMC: %%unsub_center_url%%). */
+function unsubscribeString(profile: PlatformProfile): string | undefined {
+  const name = profile.systemStrings.find((s) => s.includes("unsub"));
+  return name ? `%%${name}%%` : undefined;
+}
+
+const sentenceCase = (s: string): string => {
+  const lower = s.toLowerCase();
+  const first = Array.from(lower).findIndex((c) => /\p{L}/u.test(c));
+  if (first < 0) return lower;
+  const chars = Array.from(lower);
+  chars[first] = (chars[first] as string).toUpperCase();
+  return chars.join("");
+};
+
+/**
+ * A suggested replacement for the subject or preheader, worked out from the text alone (it never needs
+ * the HTML). Only where one is safe: shorter at a word boundary, calmer capitals, one mark of
+ * punctuation. A personalization token or a repeated subject needs a person.
+ */
+export function suggestField(
+  finding: Finding,
+  input: { subject?: string; preheader?: string },
+  brand: BrandConfig,
+): string | undefined {
+  const kind = guidedKindOf(finding);
+  const evidence = finding.evidence ?? {};
+  let out: string | undefined;
+  if (kind === "subject" && input.subject) {
+    if (finding.ruleId === "SUBJ-001" || finding.ruleId === "SUBJ-002") {
+      out = shorterSubject(input.subject, brand.subject.warnAt);
+    } else if (finding.ruleId === "SUBJ-003") {
+      if (evidence.kind === "all-caps") out = sentenceCase(input.subject);
+      else if (evidence.kind === "repeated-punctuation") {
+        out = input.subject.replace(/([!?])[!?]+/g, "$1");
+      }
+    }
+  } else if (kind === "preheader" && input.preheader && finding.ruleId === "PRE-001") {
+    if (evidence.reason === "too-long")
+      out = shorterSubject(input.preheader, brand.preheader.warnAt);
+  }
+  return out !== undefined &&
+    out.trim() !== "" &&
+    out !== (kind === "subject" ? input.subject : input.preheader)
+    ? out
+    : undefined;
+}
+
 /** A suggested value for this finding, or undefined when only a person can say. */
 export function suggestValue(
   doc: ParsedDocument,
@@ -168,7 +240,15 @@ export function suggestValue(
     case "TOK-001":
       return tokenFallback(doc, finding, ctx.brand);
     case "A11Y-005":
-      return String(ctx.brand.accessibility.minFontPx);
+      return guidedKindOf(finding) === "color"
+        ? readableColor(finding)
+        : String(ctx.brand.accessibility.minFontPx);
+    case "A11Y-003":
+      return nextHeadingLevel(doc, finding);
+    case "CMP-002":
+      return ctx.brand.compliance.postalAddress;
+    case "CMP-001":
+      return unsubscribeString(ctx.profile);
     case "A11Y-002":
       return linkTextFromAddress(doc, finding);
     case "SUBJ-001":
@@ -209,8 +289,8 @@ export function buildAutoFixes(
     if (f.status !== "open" || f.source !== "rule") continue;
     const kind = guidedKindOf(f);
     if (kind === undefined) continue; // nothing a typed value could fix; not this button's job
-    if (kind === "subject") {
-      skip(f, "The subject line is changed with its own form.");
+    if (kind === "subject" || kind === "preheader") {
+      skip(f, `The ${kind} is changed with its own form.`);
       continue;
     }
     if (kind === "text") {
