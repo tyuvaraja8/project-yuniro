@@ -31,7 +31,7 @@ describe("TOK-001: personalization without a fallback", () => {
   });
 
   it("proposes no fix when the brand has no default for that token", () => {
-    const r = analyzeForTest("<p>Hi %%Nickname%%</p>", { brand });
+    const r = analyzeForTest("<p>Hi %%PromoCode%%</p>", { brand });
     expect(withRule(r.findings, "TOK-001")).toHaveLength(1);
     expect(r.patches).toEqual([]);
   });

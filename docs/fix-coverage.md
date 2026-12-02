@@ -20,7 +20,7 @@ instead. Four ways, from least to most effort:
 | LINK-007, 008, 009, 010, 011 | Suspicious, mismatched, broken, redirecting or "not found" link | (010 where safe) | | a web address | |
 | LINK-012 | Link could not be verified | | | | information only |
 | UTM-001 / 002 / 003 | Missing, differing or oddly cased UTM values | yes | | | |
-| TOK-001 | Personalization with no fallback | yes, when the field has a default (the brand's own, or the built-in sample record: first name, tier, city and similar) | the same defaults, as a previewed edit | a fallback | an output that is not a single value (Concat, FormatDate, a calculation), or a field with no stand-in (order number, balance, surname) |
+| TOK-001 | Personalization with no fallback | yes, whenever a default exists: your brand's own, the built-in sample record, or one made from the field's own name | the same defaults, as a previewed edit | a fallback | a field that must be real data (order number, balance, surname, promo code, date, link), or an output that is not a single value (Concat, FormatDate, a calculation) |
 | TOK-002 | Unclosed or malformed code | | | | yes (the fix is a guess) |
 | SUBJ-001 / 002 | Subject too long | | a shorter subject | a new subject | |
 | SUBJ-003 | Shouting, repeated punctuation, token in subject | | sentence case, one mark | a new subject | |
@@ -42,20 +42,38 @@ instead. Four ways, from least to most effort:
 
 ## The sample record
 
-Auto fixes and the automatic TOK-001 fix share one list of stand-in values (`config/sample-record.ts`),
-shown on screen under the Auto fixes button. Only fields with a natural stand-in are listed; anything
-that must be real (an order number, a balance, a surname, a promo code) is deliberately absent, so it
-is reported and never papered over. A brand's `tokenDefaults` win over the built-in values, matched
-ignoring case, spaces, underscores and hyphens. A value that could break an AMPscript string (quotes,
-backslash, angle brackets, line breaks, `%%`) is ignored.
+Auto fixes and the automatic TOK-001 fix share one set of stand-in values (`config/sample-record.ts`),
+shown on screen under the Auto fixes button, like a simulated subscriber record. The order of choice is:
 
-## What is left without an in-tool fix, and why
+1. **Your brand's own value** (`tokenDefaults` in the brand file). Always wins; matched ignoring case,
+   spaces, underscores and hyphens.
+2. **The built-in record:** first name "Jake", full or customer name "Jake Smith", tier "Gold", city
+   "Chicago", state "Illinois", country "United States", company "Acme Corp", store "Downtown Store",
+   location "Chicago", email "jake@example.com".
+3. **A default made from the field's own name** for any other field: `FavoriteTeam` becomes "your
+   favorite team". The wording is a placeholder, so these fixes are marked medium risk and previewed.
+4. **Nothing, for data that must be real.** If a field's name contains order, id, number, balance,
+   amount, total, price, points, code, promo, coupon, discount, surname, last, name (alone), date,
+   expiry, url, link, address, phone, account, tracking, payment and similar words, the field is
+   **left for you to fix by hand**: a stand-in would be shown to subscribers as if it were real.
 
+A value that could break an AMPscript string (quotes, `&`, backslash, angle brackets, line breaks,
+`%%`, invisible characters, or over 100 characters) is ignored. These values are what a subscriber
+with no data would see, so check that "Jake" or "Chicago" is what you want to say, or set your own in
+the brand file.
+
+## What is left without an in-tool fix, and why (read this part)
+
+- **A field that must be real data** (see the sample record above): fixed by hand, with "Fix with your
+  value".
 - **TOK-002** (code opened and never closed): any automatic closing would be a guess about code that
-  decides what subscribers see.
-- **LINK-012** is information, not a problem.
+  decides what subscribers see. It is a blocker in the rule catalog today; say if you want it lowered to
+  a warning.
+- **LINK-012** is information, not a problem. Links are really checked only with `npm run demo:live`;
+  plain `npm run demo` shows the broken sample's recorded results, and a link with no result is "not
+  checked", never a blocker.
 - **SPAM-001 image-heavy and link-density, SPAM-002 size**: these describe the whole email, not a piece of
-  text to replace.
+  text to replace. They stay as findings to act on in your source.
 - A fix is refused, with a plain reason, when the text is code, sits in a style block or class, or was
   already rewritten by a fix that was applied.
 

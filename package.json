@@ -17,6 +17,7 @@
     "build:web": "node scripts/build-web.mjs",
     "build": "npm run build:server && npm run build:web",
     "demo": "npm run build && node dist/server.mjs . --app-config config/demo.app.json",
+    "demo:live": "npm run build && node dist/server.mjs . --app-config config/demo.live.app.json",
     "demo:ai": "npm run build && node --env-file-if-exists=.env dist/server.mjs . --app-config config/demo.app.json --models-config config/models.demo.json",
     "demo:probe": "npm run build:server && node --env-file-if-exists=.env dist/server.mjs . --probe",
     "bundle": "node scripts/make-bundle.mjs",

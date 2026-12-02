@@ -87,7 +87,7 @@ describe("suggested values: images", () => {
 describe("suggested values: personalization, text, subject", () => {
   it("uses the brand's token default, else a plain greeting word for a first name, else nothing", () => {
     expect(suggest(page("<p>Hi %%City%%</p>"), "TOK-001")).toBe("your area");
-    expect(suggest(page("<p>Hi %%FirstName%%</p>"), "TOK-001")).toBe("there");
+    expect(suggest(page("<p>Hi %%FirstName%%</p>"), "TOK-001")).toBe("Jake");
     expect(suggest(page("<p>Order %%OrderId%%</p>"), "TOK-001")).toBeUndefined();
   });
 
@@ -233,8 +233,8 @@ describe("review fixes: safer suggestions", () => {
   });
 
   it("uses the greeting fallback only for first-name tokens, not for a bare 'name'", () => {
-    expect(suggest(page("<p>Hi %%FirstName%%</p>"), "TOK-001")).toBe("there");
-    expect(suggest(page("<p>Hi %%first_name%%</p>"), "TOK-001")).toBe("there");
+    expect(suggest(page("<p>Hi %%FirstName%%</p>"), "TOK-001")).toBe("Jake");
+    expect(suggest(page("<p>Hi %%first_name%%</p>"), "TOK-001")).toBe("Jake");
     expect(suggest(page("<p>Your %%name%% order</p>"), "TOK-001")).toBeUndefined();
     expect(suggest(page("<p>Dear %%LastName%%</p>"), "TOK-001")).toBeUndefined();
   });

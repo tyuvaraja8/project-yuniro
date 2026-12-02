@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { AppConfigSchema } from "./app.js";
 
@@ -86,5 +87,18 @@ describe("AppConfigSchema (the offline switches)", () => {
   it("brand names are plain file names (no path separators)", () => {
     for (const brand of ["../x", "a/b", "a\\b", ""])
       expect(AppConfigSchema.safeParse({ brand }).success, brand).toBe(false);
+  });
+});
+
+describe("the opt-in live link demo settings", () => {
+  it("are valid, live only with the acknowledgement, and the shipped settings stay off", () => {
+    const read = (name: string): unknown =>
+      JSON.parse(
+        readFileSync(fileURLToPath(new URL(`../../../../config/${name}`, import.meta.url)), "utf8"),
+      );
+    const live = AppConfigSchema.parse(read("demo.live.app.json"));
+    expect(live.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
+    expect(live.server.host).toBe("127.0.0.1");
+    expect(AppConfigSchema.parse(read("app.json")).linkCheck.mode).toBe("off");
   });
 });

@@ -11,36 +11,111 @@ import type { BrandConfig } from "./brand.js";
  * Keys are normalized: lower case, with spaces, underscores and hyphens removed.
  */
 export const SAMPLE_RECORD: Readonly<Record<string, string>> = {
-  firstname: "there",
-  fname: "there",
-  givenname: "there",
-  subscriberfirstname: "there",
-  fullname: "there",
-  customername: "there",
-  subscribername: "there",
-  contactname: "there",
-  tier: "member",
-  loyaltytier: "member",
-  membertier: "member",
-  membershiplevel: "member",
-  memberlevel: "member",
-  city: "your area",
-  town: "your area",
-  company: "your company",
-  companyname: "your company",
-  organization: "your company",
-  organisation: "your company",
-  country: "your country",
-  store: "your local store",
-  storename: "your local store",
-  location: "your local store",
-  email: "your email address",
-  emailaddress: "your email address",
+  firstname: "Jake",
+  fname: "Jake",
+  givenname: "Jake",
+  subscriberfirstname: "Jake",
+  fullname: "Jake Smith",
+  customername: "Jake Smith",
+  subscribername: "Jake Smith",
+  contactname: "Jake Smith",
+  tier: "Gold",
+  loyaltytier: "Gold",
+  membertier: "Gold",
+  membershiplevel: "Gold",
+  memberlevel: "Gold",
+  city: "Chicago",
+  town: "Chicago",
+  state: "Illinois",
+  country: "United States",
+  company: "Acme Corp",
+  companyname: "Acme Corp",
+  organization: "Acme Corp",
+  organisation: "Acme Corp",
+  store: "Downtown Store",
+  storename: "Downtown Store",
+  location: "Chicago",
+  email: "jake@example.com",
+  emailaddress: "jake@example.com",
 };
 
 export interface RecordEntry {
   name: string;
   value: string;
+}
+
+/**
+ * Words that mark a field as real data a stand-in would misstate (an order number, a balance, a
+ * surname, a promo code, a date, a link). Such a field is never filled in automatically: a person
+ * types the value.
+ */
+const MUST_BE_REAL = new Set([
+  "id",
+  "number",
+  "num",
+  "no",
+  "order",
+  "balance",
+  "amount",
+  "total",
+  "subtotal",
+  "price",
+  "cost",
+  "points",
+  "code",
+  "promo",
+  "coupon",
+  "voucher",
+  "discount",
+  "surname",
+  "last",
+  "url",
+  "link",
+  "date",
+  "expiry",
+  "expires",
+  "expiration",
+  "account",
+  "tracking",
+  "phone",
+  "mobile",
+  "address",
+  "street",
+  "zip",
+  "postcode",
+  "invoice",
+  "payment",
+  "card",
+  "password",
+  "token",
+  "otp",
+  "pin",
+  "key",
+  "refund",
+  "saving",
+  "savings",
+  "name",
+]);
+
+/** The words of a field name (camelCase, snake_case, spaces or hyphens), lower case. */
+function wordsOf(name: string): string[] | undefined {
+  if (!/^[A-Za-z0-9_\s-]+$/.test(name)) return undefined;
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[\s_-]+/)
+    .filter((w) => w !== "")
+    .map((w) => w.toLowerCase());
+}
+
+/**
+ * A stand-in for a field the record does not list: "your" and the field's own words
+ * (`FavoriteTeam` becomes "your favorite team"). Nothing for a field that must be real data.
+ */
+function generatedFor(name: string): string | undefined {
+  const words = wordsOf(name);
+  if (!words || words.length === 0 || words.some((w) => MUST_BE_REAL.has(w))) return undefined;
+  const out = `your ${words.join(" ")}`;
+  return isSafeFallback(out) ? out : undefined;
 }
 
 /** The form a field name is compared in: lower case, no spaces, underscores or hyphens. */
@@ -80,7 +155,8 @@ export function brandNames(brand: Pick<BrandConfig, "tokenDefaults">, name: stri
 
 /**
  * The fallback to use for a field: the brand's own value if it names the field (an unusable one means
- * no fallback, never a silent substitute), otherwise the sample record's, otherwise nothing.
+ * no fallback, never a silent substitute), otherwise the sample record's, otherwise one made from the
+ * field's own name, and nothing at all for a field that must be real data.
  */
 export function defaultFor(
   brand: Pick<BrandConfig, "tokenDefaults">,
@@ -89,7 +165,7 @@ export function defaultFor(
   const key = normalizeName(name);
   const own = brandEntries(brand).get(key);
   if (own) return isSafeFallback(own.value) ? own.value : undefined;
-  return SAMPLE_RECORD[key];
+  return SAMPLE_RECORD[key] ?? generatedFor(name);
 }
 
 /** The record in effect for a brand: the built-in fields, with the brand's own values over them. */

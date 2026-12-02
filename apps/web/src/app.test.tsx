@@ -1450,3 +1450,41 @@ describe("the preheader form and the field suggestions", () => {
     expect(buttons(root, "Auto fixes")).toHaveLength(0);
   });
 });
+
+describe("uploading an HTML file", () => {
+  const choose = (root: HTMLElement, file: File): void => {
+    const input = root.querySelector("#html-file") as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const open = (root: HTMLElement): void => {
+    (root.querySelector("details.input-panel") as HTMLDetailsElement).open = true;
+  };
+
+  it("fills the HTML box from the file, names it, and sends nothing until Analyze", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "#/");
+    open(root);
+    choose(root, new File(["<html><body><p>From a file</p></body></html>"], "campaign.html"));
+    const box = root.querySelector("#html") as HTMLTextAreaElement;
+    await waitFor(() => box.value.includes("From a file"), "the file text in the box");
+    expect(root.textContent).toContain("Loaded campaign.html");
+    expect(f.calls.some((c) => c[0] === "create")).toBe(false);
+  });
+
+  it("refuses a file that is too large, or that is not HTML, with a reason", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "#/");
+    open(root);
+    choose(root, new File(["<p>" + "x".repeat(2 * 1024 * 1024 + 10)], "huge.html"));
+    const alert = await waitFor(() => root.querySelector("[role=alert]"), "the size error");
+    expect(alert.textContent).toContain("2 MB");
+    choose(root, new File(["just words"], "notes.txt"));
+    await waitFor(
+      () =>
+        (root.querySelector("[role=alert]")?.textContent ?? "").includes("does not look like HTML"),
+      "the type error",
+    );
+    expect((root.querySelector("#html") as HTMLTextAreaElement).value).toBe("");
+  });
+});

@@ -33,6 +33,7 @@ npm install
 | `npm run build`     | Bundle the server (`dist/server.mjs`) and the web app (`dist/web`) |
 | `npm start`         | Build, then start the server (settings in `config/app.json`)    |
 | `npm run demo`      | Build, then start with the broken sample's recorded link results |
+| `npm run demo:live` | Same as demo, but really checks every link in your email (opt-in, see below) |
 | `npm run bundle`    | Build the offline bundle into `dist/bundle`                     |
 | `npm run dev:web`   | Work on the screens: rebuild on save, reload the page (see `docs/ui-dev.md`) |
 
@@ -79,6 +80,12 @@ network request. Open `http://127.0.0.1:3100/`:
 verified. It also offers two extra made-up emails, **Spring Sale** and **Order Update**, with a Load
 button each under the form; both have problems that Auto fixes and the typed fixes can work on, and both
 are the samples the optional AI demo reads. Link checking stays off in the shipped `config/app.json`.
+
+`npm run demo:live` (`config/demo.live.app.json`) is the way to see real link checking on any email you
+paste or upload: it opens each link in the email from this machine (web addresses only; no email text,
+subject or settings are sent) and reports broken, redirecting and unverifiable ones. It needs network
+access to those sites, is never part of the offline bundle, and `config/app.json` stays off. Do not use it
+for an email whose link addresses are confidential.
 
 ### Auto fixes, platforms, hooks
 

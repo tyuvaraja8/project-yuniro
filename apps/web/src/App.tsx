@@ -83,6 +83,7 @@ function InputPanel({
     try {
       const s = await api.sample();
       setHtml(s.html);
+      setFileName(undefined);
       setSubject(s.subject ?? "");
       setPreheader(s.preheader ?? "");
       setProblem(undefined);
@@ -91,8 +92,33 @@ function InputPanel({
     }
   };
 
+  const MAX_FILE_BYTES = 2 * 1024 * 1024; // the most the server checks
+  const [fileName, setFileName] = useState<string | undefined>();
+  const loadFile = async (input: HTMLInputElement): Promise<void> => {
+    const file = input.files?.[0];
+    input.value = ""; // choosing the same file again must still fire
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      setProblem("That file is larger than 2 MB, which is the most this tool checks.");
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (!text.includes("<")) {
+        setProblem("That file does not look like HTML. Choose an .html file.");
+        return;
+      }
+      setHtml(text);
+      setFileName(file.name);
+      setProblem(undefined);
+    } catch {
+      setProblem("That file could not be read.");
+    }
+  };
+
   const loadDemo = (d: DemoSample): void => {
     setHtml(d.html);
+    setFileName(undefined);
     setSubject(d.subject ?? "");
     setPreheader(d.preheader ?? "");
     setProblem(undefined);
@@ -104,6 +130,16 @@ function InputPanel({
         <h2>Email input</h2>
       </summary>
       <form onSubmit={(e) => e.preventDefault()}>
+        <label class="file-pick">
+          Upload an HTML file
+          <input
+            type="file"
+            id="html-file"
+            accept=".html,.htm,.txt,text/html"
+            onChange={(e) => void loadFile(e.target as HTMLInputElement)}
+          />
+        </label>
+        {fileName && <p class="muted">Loaded {fileName}. You can still edit it below.</p>}
         <label>
           Email HTML
           <textarea
@@ -190,6 +226,7 @@ function InputPanel({
             class="secondary"
             onClick={() => {
               setHtml("");
+              setFileName(undefined);
               setSubject("");
               setPreheader("");
               setProblem(undefined);

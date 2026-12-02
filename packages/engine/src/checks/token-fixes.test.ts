@@ -28,10 +28,10 @@ const tok = (html: string, b = brand) => {
 
 describe("the sample record: default values for common fields", () => {
   it("names the usual fields with a sensible stand-in, and never invents data that must be real", () => {
-    expect(defaultFor(brand, "FirstName")).toBe("there");
-    expect(defaultFor(brand, "first_name")).toBe("there");
-    expect(defaultFor(brand, "Loyalty Tier")).toBe("member");
-    expect(defaultFor(brand, "City")).toBe("your area");
+    expect(defaultFor(brand, "FirstName")).toBe("Jake");
+    expect(defaultFor(brand, "first_name")).toBe("Jake");
+    expect(defaultFor(brand, "Loyalty Tier")).toBe("Gold");
+    expect(defaultFor(brand, "City")).toBe("Chicago");
     for (const real of ["OrderId", "Balance", "LastName", "name", "Total", "PromoCode"]) {
       expect(defaultFor(brand, real), real).toBeUndefined();
     }
@@ -44,7 +44,7 @@ describe("the sample record: default values for common fields", () => {
     });
     expect(defaultFor(own, "Tier")).toBe("VIP");
     expect(defaultFor(own, "firstname")).toBe("friend");
-    expect(defaultFor(own, "City")).toBe("your area"); // not overridden
+    expect(defaultFor(own, "City")).toBe("Chicago"); // not overridden
   });
 
   it("ignores a brand value that could break an AMPscript string", () => {
@@ -61,7 +61,7 @@ describe("the sample record: default values for common fields", () => {
     ]) {
       expect(isSafeFallback(v), JSON.stringify(v)).toBe(false);
     }
-    expect(isSafeFallback("your area")).toBe(true);
+    expect(isSafeFallback("Chicago")).toBe(true);
   });
 
   it("lists the record in effect for a brand (what the screen shows), brand values over the built-in ones", () => {
@@ -72,7 +72,7 @@ describe("the sample record: default values for common fields", () => {
     const rec = effectiveSampleRecord(own);
     expect(rec.find((e) => e.name.toLowerCase() === "tier")?.value).toBe("VIP");
     expect(rec.some((e) => e.name === "Region" && e.value === "your region")).toBe(true);
-    expect(rec.find((e) => e.name.toLowerCase() === "firstname")?.value).toBe("there");
+    expect(rec.find((e) => e.name.toLowerCase() === "firstname")?.value).toBe("Jake");
     expect(
       Object.keys(SAMPLE_RECORD).every((k) => k === k.toLowerCase() && !/[\s_-]/.test(k)),
     ).toBe(true);
@@ -82,8 +82,8 @@ describe("the sample record: default values for common fields", () => {
 
 describe("ampscriptFallbackFor: which AMPscript outputs can be wrapped", () => {
   it.each([
-    ["v(@tier)", "tier", 'IIF(Empty(@tier), "member", @tier)'],
-    ["@tier", "tier", 'IIF(Empty(@tier), "member", @tier)'],
+    ["v(@tier)", "tier", 'IIF(Empty(@tier), "Gold", @tier)'],
+    ["@tier", "tier", 'IIF(Empty(@tier), "Gold", @tier)'],
     [
       'AttributeValue("City")',
       "City",
@@ -103,7 +103,7 @@ describe("ampscriptFallbackFor: which AMPscript outputs can be wrapped", () => {
   ])("wraps %s", (expr, key, expected) => {
     const w = ampscriptFallbackFor(expr);
     expect(w?.key).toBe(key);
-    expect(w?.wrap(expected.includes('"member"') ? "member" : "x")).toBe(expected);
+    expect(w?.wrap(expected.includes('"Gold"') ? "Gold" : "x")).toBe(expected);
   });
 
   it.each([
@@ -125,7 +125,7 @@ describe("TOK-001 gets an automatic fix whenever a default is known", () => {
     expect(findings).toHaveLength(1);
     expect(r.patches).toHaveLength(1);
     expect(r.patches[0]!.replacement).toBe(
-      '%%=IIF(Empty(AttributeValue("FirstName")), "there", AttributeValue("FirstName"))=%%',
+      '%%=IIF(Empty(AttributeValue("FirstName")), "Jake", AttributeValue("FirstName"))=%%',
     );
   });
 
@@ -136,11 +136,11 @@ describe("TOK-001 gets an automatic fix whenever a default is known", () => {
     const { r, findings } = tok(html);
     expect(findings).toHaveLength(1);
     const fix = r.patches.find((p) => p.findingId === findings[0]!.id)!;
-    expect(fix.replacement).toBe('%%=IIF(Empty(@tier), "member", @tier)=%%');
+    expect(fix.replacement).toBe('%%=IIF(Empty(@tier), "Gold", @tier)=%%');
     const applied = applyPatches(r.state, [fix.id]);
     expect(applied.rejected).toEqual([]);
     expect(applied.state.current).toContain(
-      '<p>You are %%=IIF(Empty(@tier), "member", @tier)=%%</p>',
+      '<p>You are %%=IIF(Empty(@tier), "Gold", @tier)=%%</p>',
     );
     expect(
       analyze({ html, brand, links: [] }, { state: applied.state }).findings.some(
@@ -153,11 +153,11 @@ describe("TOK-001 gets an automatic fix whenever a default is known", () => {
     const html = page('<p>In %%=AttributeValue("City")=%%</p>');
     const { r } = tok(html);
     expect(r.patches[0]?.replacement).toBe(
-      '%%=IIF(Empty(AttributeValue("City")), "your area", AttributeValue("City"))=%%',
+      '%%=IIF(Empty(AttributeValue("City")), "Chicago", AttributeValue("City"))=%%',
     );
     const html2 = page('<p>Tier %%=Lookup("Members","Tier","Id",@id)=%%</p>');
     expect(tok(html2).r.patches[0]?.replacement).toBe(
-      '%%=IIF(Empty(Lookup("Members","Tier","Id",@id)), "member", Lookup("Members","Tier","Id",@id))=%%',
+      '%%=IIF(Empty(Lookup("Members","Tier","Id",@id)), "Gold", Lookup("Members","Tier","Id",@id))=%%',
     );
   });
 
@@ -175,7 +175,7 @@ describe("TOK-001 gets an automatic fix whenever a default is known", () => {
     const { r, findings } = tok(html);
     expect(findings).toHaveLength(1);
     expect(r.patches).toEqual([]);
-    expect(tok(page("<p>Hi %%Nickname%%</p>")).r.patches).toEqual([]);
+    expect(tok(page("<p>Hi %%PromoCode%%</p>")).r.patches).toEqual([]);
   });
 
   it("code the engine cannot read as a single value is reported but never rewritten", () => {
@@ -194,7 +194,7 @@ describe("TOK-001 gets an automatic fix whenever a default is known", () => {
     );
     expect(applied.rejected).toEqual([]);
     expect(applied.state.current).toContain(
-      '<p>a %%=IIF(Empty(@tier), "member", @tier)=%% b %%=IIF(Empty(AttributeValue("FirstName")), "there", AttributeValue("FirstName"))=%% c</p>',
+      '<p>a %%=IIF(Empty(@tier), "Gold", @tier)=%% b %%=IIF(Empty(AttributeValue("FirstName")), "Jake", AttributeValue("FirstName"))=%% c</p>',
     );
     expect(applied.state.current).toContain("%%unsub_center_url%%");
     expect(parse(applied.state.current, sfmcProfile).regions.length).toBeGreaterThan(0);
@@ -256,3 +256,41 @@ describe("review fixes: a variable is keyed by its data, and built-in guesses ar
 });
 
 const normalizeKey = (s: string): string => s.toLowerCase().replace(/[\s_-]/g, "");
+
+describe("a field the record does not list gets a default made from its own name", () => {
+  it("builds 'your ...' from the words of the name", () => {
+    expect(defaultFor(brand, "Nickname")).toBe("your nickname");
+    expect(defaultFor(brand, "FavoriteTeam")).toBe("your favorite team");
+    expect(defaultFor(brand, "preferred_store_hours")).toBe("your preferred store hours");
+  });
+
+  it("makes nothing for data that must be real, however the name is written", () => {
+    for (const name of [
+      "OrderId",
+      "order_number",
+      "AccountBalance",
+      "PromoCode",
+      "LastName",
+      "name",
+      "RenewalDate",
+      "TrackingUrl",
+      "PointsTotal",
+      "ShippingAddress",
+    ]) {
+      expect(defaultFor(brand, name), name).toBeUndefined();
+    }
+  });
+
+  it("makes nothing for a name with odd characters or an overlong result", () => {
+    expect(defaultFor(brand, "a.b")).toBeUndefined();
+    expect(defaultFor(brand, "x".repeat(120))).toBeUndefined();
+  });
+
+  it("is applied automatically, and marked as a medium-risk stand-in", () => {
+    const { r } = tok(page("<p>Hi %%Nickname%%</p>"));
+    expect(r.patches[0]?.replacement).toBe(
+      '%%=IIF(Empty(AttributeValue("Nickname")), "your nickname", AttributeValue("Nickname"))=%%',
+    );
+    expect(r.patches[0]?.risk).toBe("medium");
+  });
+});

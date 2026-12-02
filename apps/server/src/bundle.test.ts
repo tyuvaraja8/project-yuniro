@@ -144,6 +144,10 @@ describe("the bundle is self-contained", () => {
     expect(hashMismatches).toEqual([]);
   });
 
+  it("does not ship the opt-in live link demo settings", () => {
+    expect(existsSync(join(dir, "config", "demo.live.app.json"))).toBe(false);
+  });
+
   it("ships link checking off, memory storage, loopback only and the stub provider only", () => {
     const app = JSON.parse(readFileSync(join(dir, "config", "app.json"), "utf8"));
     expect(app.linkCheck).toEqual({ mode: "off", acknowledgeEgress: false });

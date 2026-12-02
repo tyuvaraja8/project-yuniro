@@ -44,7 +44,7 @@ describe("A11Y-001: missing page language", () => {
 
   it("keeps attributes and AMPscript byte-identical when the fix is applied", () => {
     const html =
-      '<html xmlns="http://www.w3.org/1999/xhtml" %%=v(@x)=%%><body>%%Nickname%%</body></html>';
+      '<html xmlns="http://www.w3.org/1999/xhtml" %%=v(@x)=%%><body>%%PromoCode%%</body></html>';
     const out = applyAll(html).state.current;
     expect(out).toBe(html.replace("<html", '<html lang="en"'));
   });
