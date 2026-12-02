@@ -2,6 +2,7 @@ import type { BrandConfig } from "../config/brand.js";
 import { decodeEntities } from "../checks/linkinfo.js";
 import { isApexHost } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
+import type { PatchState } from "../patch/engine.js";
 import type { PlatformProfile } from "../profiles/types.js";
 import type { Finding, Patch } from "../schema/index.js";
 import { buildGuidedPatch, guidedKindOf } from "./guided.js";
@@ -197,6 +198,7 @@ export function buildAutoFixes(
   doc: ParsedDocument,
   findings: readonly Finding[],
   ctx: SuggestContext,
+  state?: PatchState,
 ): AutoFixes {
   const patches: Patch[] = [];
   const skipped: AutoFixes["skipped"] = [];
@@ -220,7 +222,7 @@ export function buildAutoFixes(
       skip(f, "There is no safe default for this one: a person has to type the value.");
       continue;
     }
-    const built = buildGuidedPatch(doc, f, value);
+    const built = buildGuidedPatch(doc, f, value, state);
     if (!built.ok) {
       skip(f, built.message);
       continue;

@@ -795,3 +795,65 @@ describe("review fixes: Auto fixes respects what the person decided", () => {
     expect(out.rejected).toEqual([]);
   });
 });
+
+describe("typed fixes after other fixes shifted the text (the bug seen in the demo)", () => {
+  const spaces = " ".repeat(14);
+  const shifted =
+    '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+    `<p><a href="${spaces}https://www.example.com/a">One</a></p>` +
+    '<p><a href="">Nowhere</a></p>' +
+    '<p><img src="https://www.example.com/hero.jpg" width="600" height="300"></p>' +
+    '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+
+  it("types a link and an image description after an ordinary fix removed text above them", async () => {
+    const service = make();
+    const { id, done } = await service.create({ html: shifted, profile: "sfmc", llm: false });
+    await done;
+    const ordinary = (await service.listPatches(id, "proposed")).filter(
+      (p) => !p.id.startsWith("g-"),
+    );
+    expect(ordinary.length).toBeGreaterThan(0); // the stray-space fix
+    await service.applyPatches(
+      id,
+      ordinary.map((p) => p.id),
+    );
+
+    const a = await service.get(id);
+    const link = a.guided.find((g) => g.ruleId === "LINK-003")!;
+    const img = a.guided.find((g) => g.kind === "alt")!;
+    const p1 = await service.proposeGuidedFix(id, link.findingId, "https://www.github.com/");
+    const p2 = await service.proposeGuidedFix(id, img.findingId, "A hero banner");
+    expect(p1.preview.before).toBe('href=""');
+    const out = await service.applyPatches(id, [p1.id, p2.id]);
+    expect(out.rejected).toEqual([]);
+    const after = await service.get(id);
+    expect(after.currentHtml).toContain('<a href="https://www.github.com/">Nowhere</a>');
+    expect(after.currentHtml).toContain('alt="A hero banner"');
+    expect(after.currentHtml).toContain('<a href="https://www.example.com/a">One</a>'); // the earlier fix is kept
+    const open = after.findings.filter((f) => f.status === "open").map((f) => f.ruleId);
+    expect(open).not.toContain("LINK-003");
+    expect(open).not.toContain("IMG-001");
+  });
+
+  it("Auto fixes works the same way after earlier fixes", async () => {
+    const service = make();
+    const { id, done } = await service.create({ html: shifted, profile: "sfmc", llm: false });
+    await done;
+    const ordinary = (await service.listPatches(id, "proposed")).filter(
+      (p) => !p.id.startsWith("g-"),
+    );
+    await service.applyPatches(
+      id,
+      ordinary.map((p) => p.id),
+    );
+    const out = await service.autoFixes(id);
+    const img = out.proposed.find((p) => p.replacement.includes("alt="));
+    expect(img?.replacement).toBe(' alt="Hero"');
+    const applied = await service.applyPatches(
+      id,
+      out.proposed.map((p) => p.id),
+    );
+    expect(applied.rejected).toEqual([]);
+    expect((await service.get(id)).currentHtml).toContain('<img alt="Hero" src=');
+  });
+});

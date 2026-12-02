@@ -56,7 +56,7 @@ let brandList: Array<{ id: string; isDefault: boolean }> = [
 function fake(
   initial: Analysis,
   patches: PatchView[] = [],
-  health: Health = { version: "0.1.0", linkCheckMode: "off", storageMode: "memory" },
+  health: Health = { version: "0.1.0", linkCheckMode: "off", storageMode: "memory", aiDemo: false },
 ): Fake {
   let analysis = initial;
   let queue = patches;
@@ -729,6 +729,32 @@ describe("the brand picker", () => {
   });
 });
 
+describe("the demo samples without the AI", () => {
+  const sample = {
+    id: "spring-sale",
+    title: "Spring Sale",
+    html: "<p>Spring</p>",
+    subject: "Spring subject",
+    preheader: "Spring preheader",
+  };
+
+  it("offers the samples under a plain 'demo samples' heading, with no AI wording", async () => {
+    demoList = [sample];
+    const root = mount(fake(makeAnalysis()).api, "");
+    const button = await waitFor(
+      () => root.querySelector("[data-demo-sample='spring-sale']") as HTMLButtonElement | null,
+      "the sample button",
+    );
+    const box = root.querySelector(".demo-samples") as HTMLElement;
+    expect(box.textContent).toMatch(/demo sample/i);
+    expect(box.textContent).not.toMatch(/\bAI\b/);
+    button.click();
+    await flush();
+    expect((root.querySelector("#html") as HTMLTextAreaElement).value).toBe(sample.html);
+    expect((root.querySelector("#subject") as HTMLInputElement).value).toBe(sample.subject);
+  });
+});
+
 describe("the AI demo", () => {
   const sample = {
     id: "spring-sale",
@@ -760,7 +786,12 @@ describe("the AI demo", () => {
 
   it("offers each shipped sample, and loading one fills the whole form exactly", async () => {
     demoList = [sample];
-    const f = fake(makeAnalysis());
+    const f = fake(makeAnalysis(), [], {
+      version: "0.1.0",
+      linkCheckMode: "off",
+      storageMode: "memory",
+      aiDemo: true,
+    });
     const root = mount(f.api, "");
     const button = await waitFor(
       () => root.querySelector("[data-demo-sample='spring-sale']") as HTMLButtonElement | null,

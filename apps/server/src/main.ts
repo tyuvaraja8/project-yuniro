@@ -108,7 +108,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
       );
     }
     demoSamples = await loadDemoSamples(
-      resolvePath(options.demoSamplesDir ?? join("fixtures", "demo")),
+      resolvePath(options.demoSamplesDir ?? config.demoSamplesDir ?? join("fixtures", "demo")),
     );
     if (demoSamples.length === 0) {
       throw new Error("Demo mode needs at least one synthetic sample in the demo samples folder.");
@@ -127,6 +127,19 @@ export async function startServer(options: StartOptions): Promise<Running> {
     });
     advisoryTimeoutMs = models.hostedDemo.timeoutMs;
     advisoryTasks = models.hostedDemo.tasks;
+  }
+
+  // The demo samples are also offered without the AI when the settings name a folder (npm run demo).
+  const samplesFolder = options.demoSamplesDir ?? config.demoSamplesDir;
+  if (!advisory && samplesFolder) {
+    try {
+      demoSamples = await loadDemoSamples(resolvePath(samplesFolder));
+    } catch {
+      log({
+        event: "warning",
+        message: `The demo samples folder "${samplesFolder}" could not be read, so no demo samples are offered.`,
+      });
+    }
   }
 
   // every brand file in config/brands is a selectable ruleset; its id is the file name

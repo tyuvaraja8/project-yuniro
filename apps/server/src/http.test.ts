@@ -104,6 +104,7 @@ describe("health and headers", () => {
       version: "0.1.0",
       linkCheckMode: "off",
       storageMode: "memory",
+      aiDemo: false,
     });
   });
 

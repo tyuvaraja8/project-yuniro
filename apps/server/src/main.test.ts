@@ -42,7 +42,12 @@ describe("startServer", () => {
     expect(r.config.linkCheck.mode).toBe("off");
     expect(r.config.storage.mode).toBe("memory");
     const health = await (await fetch(`http://127.0.0.1:${r.port}/api/health`)).json();
-    expect(health).toEqual({ version: "0.1.0", linkCheckMode: "off", storageMode: "memory" });
+    expect(health).toEqual({
+      version: "0.1.0",
+      linkCheckMode: "off",
+      storageMode: "memory",
+      aiDemo: false,
+    });
   });
 
   it("listens on the configured host only (loopback by default)", async () => {

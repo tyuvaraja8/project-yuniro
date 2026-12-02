@@ -22,6 +22,8 @@ export interface Health {
   version: string;
   linkCheckMode: "off" | "recorded" | "live";
   storageMode: "memory" | "file";
+  /** True when the hosted-model demo is switched on (demo samples may then be read by the AI). */
+  aiDemo: boolean;
 }
 
 export interface Sample {

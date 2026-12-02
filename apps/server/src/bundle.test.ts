@@ -170,6 +170,11 @@ describe("the bundle is self-contained", () => {
     expect(existsSync(join(dir, "config", "profiles", "generic.json"))).toBe(true); // a second platform ships as data
     expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);
     expect(existsSync(join(dir, "fixtures", "demo"))).toBe(false);
+    // the two extra sample emails ship for the plain demo (no AI settings come with them)
+    expect(existsSync(join(dir, "demo-samples", "spring-sale.html"))).toBe(true);
+    expect(
+      JSON.parse(readFileSync(join(dir, "config", "demo.app.json"), "utf8")).demoSamplesDir,
+    ).toBe("demo-samples");
     expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);
     expect(existsSync(join(dir, "web", "sample.json"))).toBe(true);
   });

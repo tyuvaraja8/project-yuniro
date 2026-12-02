@@ -128,6 +128,8 @@ export interface Health {
   version: string;
   linkCheckMode: LinkChecker["mode"];
   storageMode: Storage["mode"];
+  /** True when the hosted-model demo is on. */
+  aiDemo: boolean;
 }
 
 export interface AnalysisService {
@@ -789,11 +791,16 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
             .map((p) => p.id),
         );
         const candidates = s.findings.filter((f) => !f.patchIds.some((pid) => waiting.has(pid)));
-        const built = buildAutoFixes(parse(state.original, profileOf(s)), candidates, {
-          brand: brandOf(s),
-          profile: profileOf(s),
-          ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
-        });
+        const built = buildAutoFixes(
+          parse(state.current, profileOf(s)),
+          candidates,
+          {
+            brand: brandOf(s),
+            profile: profileOf(s),
+            ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
+          },
+          state,
+        );
         let patches = [...state.patches];
         const proposed: Patch[] = [];
         const skipped = [...built.skipped];
@@ -866,7 +873,12 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
             message: "That AI note is out of date because a fix was applied after it was written.",
           });
         }
-        const built = buildGuidedPatch(parse(s.state.original, profileOf(s)), finding, value);
+        const built = buildGuidedPatch(
+          parse(s.state.current, profileOf(s)),
+          finding,
+          value,
+          s.state,
+        );
         if (!built.ok) {
           throw new ServiceError(400, {
             error: "invalid_input",
@@ -961,7 +973,12 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       return renderReport(toAnalysis(await load(id)));
     },
 
-    health: () => ({ version: VERSION, linkCheckMode: checker.mode, storageMode: storage.mode }),
+    health: () => ({
+      version: VERSION,
+      linkCheckMode: checker.mode,
+      storageMode: storage.mode,
+      aiDemo: deps.advisory !== undefined,
+    }),
 
     listBrands: () =>
       [...brands.keys()].sort().map((id) => ({ id, isDefault: id === defaultBrandId })),
