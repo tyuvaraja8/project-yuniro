@@ -22,12 +22,22 @@ const build = (html: string, ruleId: string, value: string) =>
 describe("which findings can be fixed with a value", () => {
   it("covers empty, placeholder and staging links, and missing or file-name alt text", () => {
     expect(Object.keys(GUIDED_RULES).sort()).toEqual([
+      "A11Y-002",
       "IMG-001",
       "IMG-002",
+      "LINK-001",
+      "LINK-002",
       "LINK-003",
       "LINK-005",
+      "LINK-007",
+      "LINK-008",
+      "LINK-009",
+      "LINK-010",
+      "LINK-011",
       "SUBJ-001",
       "SUBJ-002",
+      "TOK-001",
+      "TXT-001",
     ]);
   });
 
@@ -232,13 +242,22 @@ describe("on the broken sample", () => {
     const doc = parse(html, sfmcProfile);
     for (const o of offers) {
       const f = report.findings.find((x) => x.id === o.findingId)!;
-      const value = o.kind === "url" ? "https://www.example.com/replacement" : "A product photo";
+      if (o.kind === "subject") continue; // the subject has its own form
+      const samples: Record<string, string> = {
+        url: "https://www.example.com/replacement",
+        alt: "A product photo",
+        size: "16",
+        linktext: "Shop the spring sale",
+        fallback: "friend",
+        text: "Shop the spring collection",
+      };
+      const value = samples[o.kind] as string;
       const r = buildGuidedPatch(doc, f, value);
       if (r.ok) {
         expect(html.slice(r.patch.start, r.patch.end)).toBe(r.patch.expected);
       } else {
         // the only acceptable refusal is "this part contains code"
-        expect(r.message).toMatch(/code|no longer/);
+        expect(r.message).toMatch(/code|no longer|markup|pixels|source|token/);
       }
     }
   });
@@ -318,5 +337,356 @@ describe("review fixes: harder values", () => {
     expect(validateSubject("Sale\u200B today")).toMatch(/.{10}/);
     expect(validateSubject("Sale \u202Etoday")).toMatch(/.{10}/);
     expect(validateSubject("Family 👨\u200D👩\u200D👧 offer")).toBeUndefined(); // emoji joiners stay allowed
+  });
+});
+
+const rawFinding = (over: Partial<Finding>): Finding => ({
+  id: "f1",
+  ruleId: "LINK-009",
+  category: "link",
+  severity: "blocker",
+  source: "rule",
+  span: { start: 0, end: 0 },
+  message: "m",
+  patchIds: [],
+  status: "open",
+  ...over,
+});
+
+describe("more blockers take a typed value: broken and non-www links", () => {
+  it.each(["LINK-001", "LINK-002", "LINK-009"])(
+    "%s takes a web address, like an empty link",
+    (rule) => {
+      const html = page('<a href="https://brand.com/old">Shop</a>');
+      const at = html.indexOf("https://brand.com/old");
+      const f = rawFinding({
+        ruleId: rule,
+        span: { start: at, end: at + "https://brand.com/old".length },
+      });
+      const r = buildGuidedPatch(parse(html, sfmcProfile), f, "https://www.brand.com/new");
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const fixed = html.slice(0, r.patch.start) + r.patch.replacement + html.slice(r.patch.end);
+      expect(fixed).toContain('<a href="https://www.brand.com/new">Shop</a>');
+      expect(guidedOffers([f])[0]).toMatchObject({ kind: "url" });
+    },
+  );
+});
+
+describe("personalization with no fallback: type the fallback", () => {
+  const html = page("<p>Hello %%FirstName%%, welcome.</p>");
+
+  it("is offered for the personalization finding", () => {
+    const f = findingFor(html, "TOK-001");
+    expect(guidedOffers([f])[0]).toMatchObject({ kind: "fallback", ruleId: "TOK-001" });
+  });
+
+  it("wraps exactly that token in an empty-value fallback, and the fix applies and clears the finding", () => {
+    const f = findingFor(html, "TOK-001");
+    const r = buildGuidedPatch(parse(html, sfmcProfile), f, "friend");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch.expected).toBe("%%FirstName%%");
+    expect(r.patch.replacement).toBe(
+      '%%=IIF(Empty(AttributeValue("FirstName")), "friend", AttributeValue("FirstName"))=%%',
+    );
+    const first = analyze({ html, links: [] });
+    const withPatch = { ...first.state, patches: [...first.state.patches, r.patch] };
+    const applied = applyPatches(withPatch, [r.patch.id]);
+    expect(applied.applied).toHaveLength(1); // allowed: the edit targets the token itself
+    const after = analyze({ html, links: [] }, { state: applied.state });
+    expect(after.findings.filter((x) => x.ruleId === "TOK-001" && x.status === "open")).toEqual([]);
+    expect(applied.state.current).toContain("%%unsub_center_url%%");
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["a double quote", 'say "hi"'],
+    ["a line break", "a\nb"],
+    ["personalization syntax", "%%Other%%"],
+    ["an invisible character", "fri\u200Bend"],
+    ["something very long", "x".repeat(101)],
+  ])("refuses a fallback with %s", (_n, value) => {
+    const f = findingFor(html, "TOK-001");
+    expect(buildGuidedPatch(parse(html, sfmcProfile), f, value).ok).toBe(false);
+  });
+
+  it("refuses an AMPscript output that is not a plain token, with a reason", () => {
+    const amp = page('<p>%%[ SET @n = AttributeValue("Name") ]%%Hi %%=v(@n)=%%</p>');
+    const f = analyze({ html: amp, links: [] }).findings.find((x) => x.ruleId === "TOK-001");
+    if (f) {
+      const r = buildGuidedPatch(parse(amp, sfmcProfile), f, "friend");
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.message).toMatch(/personalization|token|AMPscript/i);
+    }
+  });
+});
+
+describe("Edit this text: a person's own wording for what the AI flagged", () => {
+  const html = page("<p>Buy now, only today! This offer is great.</p>");
+  const quote = "Buy now, only today!";
+  const aiFinding = (span: { start: number; end: number }, over: Partial<Finding> = {}): Finding =>
+    rawFinding({
+      id: "ai1",
+      ruleId: "LLM-NOTE",
+      category: "content",
+      severity: "warning",
+      source: "llm",
+      confidence: "medium",
+      span,
+      ...over,
+    });
+  const at = html.indexOf(quote);
+
+  it("is offered for an open AI finding, and never for a closed one", () => {
+    const f = aiFinding({ start: at, end: at + quote.length });
+    expect(guidedOffers([f])[0]).toMatchObject({ kind: "text", findingId: "ai1" });
+    expect(guidedOffers([{ ...f, status: "overridden" }])).toEqual([]);
+  });
+
+  it("replaces exactly the flagged words with the typed wording", () => {
+    const f = aiFinding({ start: at, end: at + quote.length });
+    const r = buildGuidedPatch(parse(html, sfmcProfile), f, "Shop the spring collection");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch).toMatchObject({ expected: quote, origin: "rule", state: "proposed" });
+    const fixed = html.slice(0, r.patch.start) + r.patch.replacement + html.slice(r.patch.end);
+    expect(fixed).toContain("<p>Shop the spring collection This offer is great.</p>");
+  });
+
+  it("writes markup characters as text, so typed words can never become tags", () => {
+    const f = aiFinding({ start: at, end: at + quote.length });
+    const r = buildGuidedPatch(parse(html, sfmcProfile), f, "Save <b>big</b> & more");
+    expect(r.ok && r.patch.replacement).toBe("Save &lt;b&gt;big&lt;/b&gt; &amp; more");
+  });
+
+  it("refuses text that is not plain visible text: an attribute, a tag, code, or outside the page", () => {
+    const attr = page(
+      '<img src="https://www.example.com/a.png" width="600" height="300" alt="image1.jpg">',
+    );
+    const a = attr.indexOf('alt="image1.jpg"');
+    expect(
+      buildGuidedPatch(parse(attr, sfmcProfile), aiFinding({ start: a, end: a + 16 }), "A photo")
+        .ok,
+    ).toBe(false);
+    const tag = html.indexOf("<p>");
+    expect(
+      buildGuidedPatch(parse(html, sfmcProfile), aiFinding({ start: tag, end: tag + 8 }), "x y").ok,
+    ).toBe(false);
+    const code = page("<p>Hi %%FirstName%%, welcome</p>");
+    const c = code.indexOf("%%FirstName%%");
+    expect(
+      buildGuidedPatch(parse(code, sfmcProfile), aiFinding({ start: c - 3, end: c + 13 }), "Hello")
+        .ok,
+    ).toBe(false);
+    expect(
+      buildGuidedPatch(
+        parse(html, sfmcProfile),
+        aiFinding({ start: html.length + 5, end: html.length + 9 }),
+        "x",
+      ).ok,
+    ).toBe(false);
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["only spaces", "   "],
+    ["a line break", "a\nb"],
+    ["personalization syntax", "Hi %%name%%"],
+    ["an invisible character", "a\u200Bb"],
+    ["something very long", "x".repeat(501)],
+  ])("refuses wording with %s", (_n, value) => {
+    const f = aiFinding({ start: at, end: at + quote.length });
+    expect(buildGuidedPatch(parse(html, sfmcProfile), f, value).ok).toBe(false);
+  });
+});
+
+describe("review fixes: entities and backslashes", () => {
+  const aiAt = (start: number, end: number): Finding =>
+    rawFinding({
+      id: "ai2",
+      ruleId: "LLM-NOTE",
+      category: "content",
+      severity: "warning",
+      source: "llm",
+      confidence: "medium",
+      span: { start, end },
+    });
+  const html = page("<p>Fish &amp; chips &copy; today</p>");
+  const doc = () => parse(html, sfmcProfile);
+  const at = (s: string) => html.indexOf(s);
+
+  it("refuses text that starts or ends in the middle of an entity", () => {
+    const amp = at("&amp;");
+    expect(buildGuidedPatch(doc(), aiAt(amp + 2, amp + 8), "x y").ok).toBe(false); // starts inside &amp;
+    expect(buildGuidedPatch(doc(), aiAt(amp - 5, amp + 3), "x y").ok).toBe(false); // ends inside &amp;
+  });
+
+  it("accepts text that holds a whole entity, or sits cleanly beside one", () => {
+    const amp = at("&amp;");
+    expect(buildGuidedPatch(doc(), aiAt(amp - 5, amp + 5), "Fish and").ok).toBe(true); // whole entity inside
+    expect(buildGuidedPatch(doc(), aiAt(amp + 5, amp + 11), "chips").ok).toBe(true); // starts right after
+  });
+
+  it("refuses a backslash in a fallback, since how AMPscript reads it is not confirmed", () => {
+    const tokenPage = page("<p>Hello %%FirstName%%</p>");
+    const f = findingFor(tokenPage, "TOK-001");
+    expect(buildGuidedPatch(parse(tokenPage, sfmcProfile), f, "a\b").ok).toBe(false);
+    expect(buildGuidedPatch(parse(tokenPage, sfmcProfile), f, "valued customer").ok).toBe(true);
+  });
+});
+
+describe("vague link text: type what the link should say", () => {
+  const html = page(
+    '<p><a href="https://www.example.com/sale" style="color:#0a4fd6;">Click here</a></p>',
+  );
+  const flagged = () => findingFor(html, "A11Y-002");
+
+  it("is offered, and replaces exactly the words between the tags", () => {
+    expect(guidedOffers([flagged()])[0]).toMatchObject({ kind: "linktext", ruleId: "A11Y-002" });
+    const r = buildGuidedPatch(parse(html, sfmcProfile), flagged(), "Shop the spring sale");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch.expected).toBe("Click here");
+    const fixed = html.slice(0, r.patch.start) + r.patch.replacement + html.slice(r.patch.end);
+    expect(fixed).toContain('style="color:#0a4fd6;">Shop the spring sale</a>');
+  });
+
+  it("clears the warning once applied and re-checked", () => {
+    const r = buildGuidedPatch(parse(html, sfmcProfile), flagged(), "Shop the spring sale");
+    if (!r.ok) throw new Error("expected ok");
+    const first = analyze({ html, links: [] });
+    const applied = applyPatches({ ...first.state, patches: [...first.state.patches, r.patch] }, [
+      r.patch.id,
+    ]);
+    const after = analyze({ html, links: [] }, { state: applied.state });
+    expect(after.findings.filter((f) => f.ruleId === "A11Y-002" && f.status === "open")).toEqual(
+      [],
+    );
+  });
+
+  it("writes markup characters as text", () => {
+    const r = buildGuidedPatch(parse(html, sfmcProfile), flagged(), "Save <b>20%</b> & more");
+    expect(r.ok && r.patch.replacement).toBe("Save &lt;b&gt;20%&lt;/b&gt; &amp; more");
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["another vague phrase", "read more"],
+    ["the same vague phrase", "Click here!"],
+    ["a line break", "a" + String.fromCharCode(10) + "b"],
+    ["personalization syntax", "Hi %%name%%"],
+    ["more than 80 characters", "x".repeat(81)],
+    ["an invisible character", "Sh​op"],
+  ])("refuses link text with %s", (_n, value) => {
+    expect(buildGuidedPatch(parse(html, sfmcProfile), flagged(), value).ok).toBe(false);
+  });
+
+  it("refuses a link whose words sit inside other markup or code", () => {
+    const nested = page(
+      '<p><a href="https://www.example.com/sale"><span>Click here</span></a></p>',
+    );
+    const f = findingFor(nested, "A11Y-002");
+    expect(buildGuidedPatch(parse(nested, sfmcProfile), f, "Shop the sale").ok).toBe(false);
+    const code = page('<p><a href="https://www.example.com/sale">Click here %%x%%</a></p>');
+    const f2: Finding = {
+      ...rawFinding({ ruleId: "A11Y-002", category: "accessibility", severity: "warning" }),
+      span: { start: code.indexOf("<a "), end: code.indexOf("</a>") + 4 },
+    };
+    expect(buildGuidedPatch(parse(code, sfmcProfile), f2, "Shop the sale").ok).toBe(false);
+  });
+});
+
+describe("small text: type a bigger size", () => {
+  const html = page(
+    '<p style="font-size:13px;line-height:20px;color:#222222;">Fine print goes here.</p>',
+  );
+  const small = () => findingFor(html, "A11Y-005");
+
+  it("is offered for a font-size finding only, not for a contrast finding", () => {
+    expect(guidedOffers([small()])[0]).toMatchObject({ kind: "size", ruleId: "A11Y-005" });
+    const contrast = { ...small(), evidence: { kind: "contrast" } };
+    expect(guidedOffers([contrast])).toEqual([]);
+  });
+
+  it("changes only the number in that one declaration", () => {
+    const r = buildGuidedPatch(parse(html, sfmcProfile), small(), "16");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch.expected).toBe("13px");
+    expect(r.patch.replacement).toBe("16px");
+    const fixed = html.slice(0, r.patch.start) + r.patch.replacement + html.slice(r.patch.end);
+    expect(fixed).toContain('style="font-size:16px;line-height:20px;color:#222222;"');
+  });
+
+  it("clears the warning once applied and re-checked", () => {
+    const r = buildGuidedPatch(parse(html, sfmcProfile), small(), "16");
+    if (!r.ok) throw new Error("expected ok");
+    const first = analyze({ html, links: [] });
+    const applied = applyPatches({ ...first.state, patches: [...first.state.patches, r.patch] }, [
+      r.patch.id,
+    ]);
+    const after = analyze({ html, links: [] }, { state: applied.state });
+    expect(after.findings.filter((f) => f.ruleId === "A11Y-005" && f.status === "open")).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["a word", "big"],
+    ["a unit", "16px"],
+    ["a negative number", "-4"],
+    ["too small to help", "9"],
+    ["absurdly large", "400"],
+    ["extra decimals", "14.55"],
+  ])("refuses a size of %s", (_n, value) => {
+    expect(buildGuidedPatch(parse(html, sfmcProfile), small(), value).ok).toBe(false);
+  });
+
+  it("accepts one decimal, and refuses a size not written in pixels", () => {
+    expect(buildGuidedPatch(parse(html, sfmcProfile), small(), "14.5").ok).toBe(true);
+    const em = page('<p style="font-size:0.8em;">Tiny</p>');
+    const f: Finding = {
+      ...rawFinding({
+        ruleId: "A11Y-005",
+        category: "accessibility",
+        severity: "warning",
+        evidence: { kind: "font-size", size: 12.8 },
+      }),
+      span: { start: em.indexOf("<p "), end: em.indexOf(">", em.indexOf("<p ")) + 1 },
+    };
+    const r = buildGuidedPatch(parse(em, sfmcProfile), f, "16");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toMatch(/pixel|px|em|source/i);
+  });
+});
+
+describe("more warnings take a typed value", () => {
+  it.each(["LINK-007", "LINK-008", "LINK-010", "LINK-011"])("%s takes a web address", (rule) => {
+    const html = page('<a href="https://bit.ly/abc">Shop</a>');
+    const at = html.indexOf("https://bit.ly/abc");
+    const f = rawFinding({ ruleId: rule, severity: "warning", span: { start: at, end: at + 18 } });
+    expect(guidedOffers([f])[0]).toMatchObject({ kind: "url" });
+    const r = buildGuidedPatch(parse(html, sfmcProfile), f, "https://www.example.com/shop");
+    expect(r.ok).toBe(true);
+  });
+
+  it("leftover placeholder text takes your wording, for text in the page", () => {
+    const html = page("<p>Hello, [Insert headline here] and welcome.</p>");
+    const f = findingFor(html, "TXT-001");
+    expect(guidedOffers([f])[0]).toMatchObject({ kind: "text", ruleId: "TXT-001" });
+    const r = buildGuidedPatch(parse(html, sfmcProfile), f, "Spring savings are here");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const fixed = html.slice(0, r.patch.start) + r.patch.replacement + html.slice(r.patch.end);
+    expect(fixed).toContain("Hello, Spring savings are here and welcome.");
+  });
+
+  it("offers no text form for a placeholder found in the subject or preheader (not part of the HTML)", () => {
+    const report = analyze({ html: page("<p>Hi</p>"), subject: "Event date TBD", links: [] });
+    const f = report.findings.find((x) => x.ruleId === "TXT-001");
+    expect(f).toBeDefined();
+    expect(guidedOffers([f!])).toEqual([]);
   });
 });

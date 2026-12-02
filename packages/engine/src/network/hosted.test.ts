@@ -65,7 +65,7 @@ function provider(
   over: Partial<Parameters<typeof createHostedDemoProvider>[0]> = {},
 ) {
   return createHostedDemoProvider({
-    config: { baseUrl, model: "example/free:free", timeoutMs: 5000 },
+    config: { baseUrl, models: ["example/free:free"], timeoutMs: 5000, modelTimeoutMs: 5000 },
     apiKey: KEY,
     gate: createDemoGate([sample]),
     ...over,
@@ -161,6 +161,65 @@ describe("the hosted demo client", () => {
     expect(text).not.toContain(KEY);
     expect(text).not.toContain("Hello");
     expect(text).toContain("401");
+  });
+
+  it("puts the status number on the error so the caller can log it", async () => {
+    const { baseUrl } = await start(() => ({ status: 429, body: "{}" }));
+    const err = await provider(baseUrl)
+      .review(sample, { signal: signal() })
+      .then(
+        () => undefined,
+        (e: unknown) => e as Error & { status?: number },
+      );
+    expect(err?.status).toBe(429);
+  });
+
+  it("retries once after a 429 and uses the second answer", async () => {
+    let n = 0;
+    const { baseUrl, seen } = await start(() => {
+      n += 1;
+      return n === 1
+        ? { status: 429, body: "{}", headers: { "retry-after": "0" } }
+        : { status: 200, body: completion("[]") };
+    });
+    await expect(provider(baseUrl).review(sample, { signal: signal() })).resolves.toEqual([]);
+    expect(seen.count).toBe(2);
+  });
+
+  it("gives up after one retry: a second 429 is an error carrying the status", async () => {
+    const { baseUrl, seen } = await start(() => ({
+      status: 429,
+      body: "{}",
+      headers: { "retry-after": "0" },
+    }));
+    const err = await provider(baseUrl)
+      .review(sample, { signal: signal() })
+      .then(
+        () => undefined,
+        (e: unknown) => e as Error & { status?: number },
+      );
+    expect(err?.status).toBe(429);
+    expect(seen.count).toBe(2); // never more than one retry
+  });
+
+  it("does not retry other errors", async () => {
+    const { baseUrl, seen } = await start(() => ({ status: 401, body: "{}" }));
+    await expect(provider(baseUrl).review(sample, { signal: signal() })).rejects.toThrow();
+    expect(seen.count).toBe(1);
+  });
+
+  it("stops waiting for a retry when the caller aborts", async () => {
+    const { baseUrl } = await start(() => ({
+      status: 429,
+      body: "{}",
+      headers: { "retry-after": "5" },
+    }));
+    const c = new AbortController();
+    const started = Date.now();
+    const pending = provider(baseUrl).review(sample, { signal: c.signal });
+    setTimeout(() => c.abort(), 50);
+    await expect(pending).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it("does not follow a redirect to another host", async () => {

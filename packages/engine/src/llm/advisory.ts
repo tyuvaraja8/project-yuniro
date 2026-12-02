@@ -35,6 +35,8 @@ export interface AdvisoryResult {
   /** How many answers were thrown away for not passing validation. */
   dropped: number;
   reason?: AdvisoryReason;
+  /** The HTTP status when a hosted call was refused (a number only; never the reply or the error text). */
+  status?: number;
 }
 
 export interface AdvisoryOptions {
@@ -69,11 +71,12 @@ export function createStubProvider(
   };
 }
 
-const skipped = (reason: AdvisoryReason): AdvisoryResult => ({
+const skipped = (reason: AdvisoryReason, status?: number): AdvisoryResult => ({
   state: "skipped",
   findings: [],
   dropped: 0,
   reason,
+  ...(status !== undefined ? { status } : {}),
 });
 
 /**
@@ -87,7 +90,7 @@ export async function runAdvisory(
 ): Promise<AdvisoryResult> {
   if (!provider) return skipped("no-provider");
   const called = await callWithDeadline((signal) => provider.review(request, { signal }), options);
-  if (called.failure) return skipped(called.failure);
+  if (called.failure) return skipped(called.failure, called.status);
   try {
     return validate(called.raw, request);
   } catch {
@@ -95,7 +98,17 @@ export async function runAdvisory(
   }
 }
 
-type Called = { raw: unknown; failure?: undefined } | { failure: AdvisoryReason };
+type Called = { raw: unknown; failure?: undefined } | { failure: AdvisoryReason; status?: number };
+
+/** A plain HTTP error code, or nothing: error text is never carried along. */
+function statusOf(err: unknown): number | undefined {
+  try {
+    const s = (err as { status?: unknown } | null)?.status;
+    return typeof s === "number" && Number.isInteger(s) && s >= 100 && s <= 599 ? s : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function callWithDeadline(
   call: (signal: AbortSignal) => Promise<unknown>,
@@ -119,7 +132,9 @@ async function callWithDeadline(
     return { raw };
   } catch (err) {
     if (timedOut) return { failure: "timeout" };
-    return { failure: err instanceof NotDemoSampleError ? "not-demo-sample" : "failed" };
+    if (err instanceof NotDemoSampleError) return { failure: "not-demo-sample" };
+    const status = statusOf(err);
+    return { failure: "failed", ...(status !== undefined ? { status } : {}) };
   } finally {
     clearTimeout(timer);
   }
@@ -130,16 +145,19 @@ export interface ExplainerResult {
   explanations: Explanation[];
   dropped: number;
   reason?: AdvisoryReason;
+  /** The HTTP status when a hosted call was refused (a number only). */
+  status?: number;
 }
 
 const MAX_EXPLANATIONS = 12;
 const MAX_EXPLANATION_TEXT = 600;
 
-const skippedExplain = (reason: AdvisoryReason, dropped = 0): ExplainerResult => ({
+const skippedExplain = (reason: AdvisoryReason, dropped = 0, status?: number): ExplainerResult => ({
   state: "skipped",
   explanations: [],
   dropped,
   reason,
+  ...(status !== undefined ? { status } : {}),
 });
 
 /** An AMPscript span is exactly ONE `%%[ ... ]%%` block or ONE `%%= ... =%%` call, nothing else. */
@@ -166,7 +184,7 @@ export async function runExplainer(
   if (!provider || !provider.explain) return skippedExplain("no-provider");
   const explain = provider.explain.bind(provider);
   const called = await callWithDeadline((signal) => explain(request, { signal }), options);
-  if (called.failure) return skippedExplain(called.failure);
+  if (called.failure) return skippedExplain(called.failure, 0, called.status);
   try {
     return validateExplanations(called.raw, request);
   } catch {

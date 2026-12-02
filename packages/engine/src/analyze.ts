@@ -43,6 +43,11 @@ export interface AnalyzeOptions {
   state?: PatchState;
   /** Findings from the previous run, to report which ones are now resolved. */
   previousFindings?: readonly Finding[];
+  /**
+   * Finding ids that are live even though no rule produced them (AI notes still on screen), so a
+   * proposed edit tied to one is not marked stale by an unrelated re-check.
+   */
+  keepPatchesFor?: readonly string[];
 }
 
 export interface ExemptLink {
@@ -142,7 +147,10 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   // A proposed patch whose finding no longer exists (its text changed after another fix, so the
   // finding got a new id and a fresh proposal) is superseded: mark it stale instead of letting
   // it conflict with its replacement.
-  const liveFindingIds = new Set(run.findings.map((f) => f.id));
+  const liveFindingIds = new Set([
+    ...run.findings.map((f) => f.id),
+    ...(options.keepPatchesFor ?? []),
+  ]);
   if (state0) {
     state = {
       ...state,

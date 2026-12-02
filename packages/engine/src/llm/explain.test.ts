@@ -135,3 +135,35 @@ describe("runExplainer: one span, one AMPscript piece", () => {
     expect((await run(at, at + b.length)).explanations).toHaveLength(1);
   });
 });
+
+describe("a failed call reports the HTTP status, and nothing else about the error", () => {
+  const failing = (err: unknown): AdvisoryProvider => ({
+    name: "hosted-demo",
+    review: async () => {
+      throw err;
+    },
+    explain: async () => {
+      throw err;
+    },
+  });
+  const withStatus = (status: unknown) =>
+    Object.assign(new Error("secret text sk-abc <p>email</p>"), { status });
+
+  it("carries a numeric status through for the review and the explainer", async () => {
+    const r = await runAdvisory(failing(withStatus(429)), { html: "<p>x</p>" }, opts);
+    expect(r).toMatchObject({ state: "skipped", reason: "failed", status: 429 });
+    const e = await runExplainer(failing(withStatus(404)), { html: "<p>x</p>" }, opts);
+    expect(e).toMatchObject({ state: "skipped", reason: "failed", status: 404 });
+  });
+
+  it("ignores a status that is not a plain HTTP code, and never copies the error text", async () => {
+    for (const bad of ["429", 99, 1000, 4.5, null, undefined, {}]) {
+      const r = await runAdvisory(failing(withStatus(bad)), { html: "<p>x</p>" }, opts);
+      expect(r.status, JSON.stringify(bad)).toBeUndefined();
+      expect(JSON.stringify(r)).not.toContain("secret");
+    }
+    expect(
+      (await runAdvisory(failing("just a string"), { html: "<p>x</p>" }, opts)).status,
+    ).toBeUndefined();
+  });
+});

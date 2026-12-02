@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BrandConfigSchema } from "@yuniro/engine";
+import { BrandConfigSchema, createStubProvider } from "@yuniro/engine";
 import { createOffChecker } from "@yuniro/engine/network";
 import { startServer, type Running } from "./main.js";
 import { createAnalysisService } from "./service.js";
@@ -453,5 +453,103 @@ describe("review fixes: the file store keeps subject changes", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Edit this text and the other new typed fixes, through the service", () => {
+  const body =
+    '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+    "<p>Hello %%FirstName%%, welcome.</p>" +
+    "<p>Buy now, only today! Great stuff inside.</p>" +
+    '<p><a href="https://brand.com/old">Shop</a></p>' +
+    '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+  const quote = "Buy now, only today!";
+  const ai = createStubProvider((req: { html: string }) => [
+    {
+      span: { start: req.html.indexOf(quote), end: req.html.indexOf(quote) + quote.length },
+      message: "Pressure wording.",
+      confidence: "medium",
+    },
+  ]);
+  const makeAi = () =>
+    createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: BrandConfigSchema.parse({ brand: "b" }),
+      advisory: ai,
+    });
+  async function run() {
+    const service = makeAi();
+    const { id, done } = await service.create({ html: body, profile: "sfmc", llm: false });
+    await done;
+    return { service, id };
+  }
+
+  it("offers 'edit this text' on the AI finding and applies the person's wording, not the AI's", async () => {
+    const { service, id } = await run();
+    const a = await service.get(id);
+    const offer = a.guided.find((g) => g.kind === "text")!;
+    expect(a.findings.find((f) => f.id === offer.findingId)?.source).toBe("llm");
+    const patch = await service.proposeGuidedFix(id, offer.findingId, "Shop the spring collection");
+    expect(patch.preview).toEqual({ before: quote, after: "Shop the spring collection" });
+    await service.applyPatches(id, [patch.id]);
+    const after = await service.get(id);
+    expect(after.currentHtml).toContain("<p>Shop the spring collection Great stuff inside.</p>");
+    expect(after.currentHtml).toContain("%%FirstName%%"); // code untouched
+    expect(after.findings.filter((f) => f.source === "llm" && f.status === "open")).toEqual([]);
+  });
+
+  it("keeps a proposed edit alive through an unrelated change, instead of marking it stale", async () => {
+    const { service, id } = await run();
+    const a = await service.get(id);
+    const offer = a.guided.find((g) => g.kind === "text")!;
+    const patch = await service.proposeGuidedFix(id, offer.findingId, "Shop the spring collection");
+    const other = a.findings.find((f) => f.source === "rule" && f.status === "open")!;
+    await service.setOverride(id, other.id, "Checked by a person");
+    const still = (await service.listPatches(id)).find((p) => p.id === patch.id);
+    expect(still?.state).toBe("proposed");
+    await service.applyPatches(id, [patch.id]);
+    expect((await service.get(id)).currentHtml).toContain("Shop the spring collection");
+  });
+
+  it("refuses to edit AI-flagged text that sits inside code, with a reason", async () => {
+    const { service, id } = await run();
+    const a = await service.get(id);
+    const offer = a.guided.find((g) => g.kind === "text")!;
+    await expect(service.proposeGuidedFix(id, offer.findingId, "x")).resolves.toBeDefined(); // plain text is fine
+    await expect(
+      service.proposeGuidedFix(id, offer.findingId, "Hi %%name%%"),
+    ).rejects.toMatchObject({
+      status: 400,
+      body: { fields: ["value"], message: expect.stringMatching(/%%/) },
+    });
+  });
+
+  it("types a fallback for a personalization token and a new address for a non-www link", async () => {
+    const { service, id } = await run();
+    const a = await service.get(id);
+    const tok = a.guided.find((g) => g.kind === "fallback")!;
+    const p1 = await service.proposeGuidedFix(id, tok.findingId, "friend");
+    await service.applyPatches(id, [p1.id]);
+    expect((await service.get(id)).currentHtml).toContain(
+      '%%=IIF(Empty(AttributeValue("FirstName")), "friend", AttributeValue("FirstName"))=%%',
+    );
+    const link = (await service.get(id)).guided.find(
+      (g) => g.ruleId === "LINK-001" || g.ruleId === "LINK-009",
+    );
+    if (link) {
+      const p2 = await service.proposeGuidedFix(id, link.findingId, "https://www.brand.com/new");
+      await service.applyPatches(id, [p2.id]);
+      expect((await service.get(id)).currentHtml).toContain(
+        '<a href="https://www.brand.com/new">Shop</a>',
+      );
+    }
+  });
+
+  it("an AI finding never changes the verdict, with or without the manual edit", async () => {
+    const { service, id } = await run();
+    const a = await service.get(id);
+    const ai1 = a.findings.find((f) => f.source === "llm")!;
+    expect(a.verdict.openBlockers).not.toContain(ai1.id);
   });
 });

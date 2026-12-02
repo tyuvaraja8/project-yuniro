@@ -200,7 +200,7 @@ function FindingRow({
         )}
         {offer && !guiding && fixes.length === 0 && (
           <button type="button" disabled={actions.busy} onClick={() => setGuiding(true)}>
-            Fix with your value
+            {offer.kind === "text" ? "Edit this text" : "Fix with your value"}
           </button>
         )}
         {fixes.length === 0 && !offer && finding.severity !== "info" && (

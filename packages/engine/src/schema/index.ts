@@ -207,7 +207,7 @@ export type Explanation = z.infer<typeof ExplanationSchema>;
 export const GuidedOfferSchema = z.object({
   findingId: z.string().min(1),
   ruleId: z.string().min(1),
-  kind: z.enum(["url", "alt", "subject"]),
+  kind: z.enum(["url", "alt", "subject", "fallback", "text", "linktext", "size"]),
   label: z.string(),
   hint: z.string(),
 });

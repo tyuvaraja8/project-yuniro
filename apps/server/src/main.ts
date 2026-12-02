@@ -114,6 +114,13 @@ export async function startServer(options: StartOptions): Promise<Running> {
       config: models.hostedDemo,
       apiKey: key.trim(),
       gate: createDemoGate(demoSamples),
+      onAttempt: (a) => log({ event: "model_attempt", ...a }),
+      ...(models.hostedDemo.logReplies
+        ? {
+            onReply: (r: { model: string; chars: number; preview: string; finish?: string }) =>
+              log({ event: "model_reply", ...r }),
+          }
+        : {}),
     });
     advisoryTimeoutMs = models.hostedDemo.timeoutMs;
   }
@@ -198,7 +205,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
   if (advisory) {
     log({
       event: "warning",
-      message: `Demo mode is ON: the ${demoSamples.length} shipped synthetic sample(s), and nothing else, may be sent to a hosted model (${models.hostedDemo?.model}). Pasted or edited email is never sent.`,
+      message: `Demo mode is ON: the ${demoSamples.length} shipped synthetic sample(s), and nothing else, may be sent to a hosted model (${models.hostedDemo?.models.join(", then ")}). Pasted or edited email is never sent.`,
     });
   }
   log({

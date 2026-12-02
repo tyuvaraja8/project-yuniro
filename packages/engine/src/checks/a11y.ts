@@ -57,6 +57,15 @@ export const languageCheck: Check = {
   },
 };
 
+/** Is this link text one of the vague phrases the check flags ("click here", "read more", ...)? */
+export function isVagueLinkText(text: string): boolean {
+  const norm = text
+    .toLowerCase()
+    .replace(/[\s.!›»>]+$/g, "")
+    .trim();
+  return norm !== "" && VAGUE.has(norm);
+}
+
 export const linkTextCheck: Check = {
   name: "a11y-link-text",
   run(ctx) {

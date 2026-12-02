@@ -239,3 +239,32 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - **One live proposal per finding.** A new typed value dismisses the earlier guided proposal for that finding; the same value reuses it.
 - **The subject is not HTML**, so it is not a patch. Changing it replaces `input.subject`, records `{field, before, after, at}` in `inputChanges` (shown on Applied changes and in the export), and re-runs the checks. Like every applied change it is final.
 - **The offers are listed in `analysis.guided`**, computed from the open rule findings; AI findings never get one.
+
+## My call, Phase 2 typed fixes widened (2026-12-02; confirm or overrule)
+Owner request: a manual way to remove blockers and AI notes even when the AI is down or throttled.
+- **More rules take a typed value.** Broken or non-www links (LINK-001, LINK-002, LINK-009) take a web address, like empty links. Personalization with no fallback (TOK-001) takes a fallback: the engine replaces exactly one `%%Name%%` token with the same IIF/Empty/AttributeValue form the automatic fix uses. This is the one guided edit that replaces protected text, and only when its span is exactly one closed token with a plain name. Inline AMPscript outputs (`%%=v(@x)=%%`) are refused with a reason.
+- **"Edit this text" for AI notes.** For an AI finding the person types replacement wording for the exact span the AI quoted. The AI proposes and applies nothing; its message never reaches the patch. Only plain visible text is replaceable (inside one text block, no markup, no AMPscript, no tokens); typed `& < >` are written as entities. The patch origin is "rule" because a human wrote it, and it goes through the same protected-region guard.
+- **A proposed edit of AI text is not marked stale by unrelated re-checks** (`keepPatchesFor` on `analyze`); it does go stale when any fix is applied, because AI notes are cleared then.
+- **Rate limits.** A 429 from the hosted model is retried once after `Retry-After` (default 2 s, at most 8 s, abortable). A second 429 is final and its status is logged. A failed call logs only the HTTP status number.
+- **Mark as OK stays unavailable for AI notes** (they never affect the verdict); every blocker can still be cleared by a person with Mark as OK and a note.
+
+## My call, Phase 2 demo model fallback (2026-12-02; confirm or overrule)
+- **An ordered list of models.** `config/models.demo.json` lists the models to try in order (`models`, one to six; `model` still works for a single one). Each model gets its own 10 s budget (`modelTimeoutMs`, 2 to 60 s); the whole AI stage still has its overall limit (`timeoutMs`, 45 s in the shipped file, enough for the three-model list).
+- **What moves to the next model:** an error status, a throttle (429), a connection failure, a model that runs past its budget, or a reply that is not a usable list. A 429 on a model that has a successor is not retried or waited out; only the last model gets the one polite retry. If every model fails the stage reads skipped and the log shows the last status.
+- **If the caller gives up (the stage deadline), no further model is asked.** The demo gate is checked once, before the first model, so every model sees only the synthetic sample.
+- **Every try is logged** as `model_attempt` with the model name, whether it worked, and the HTTP status. No content, no key.
+- **Open question (SFMC behavior, not confirmed):** whether a backslash inside an AMPscript string is literal. A typed fallback therefore may not contain `\`, a double quote, angle brackets or line breaks. Add a fixture when this can be checked against a real SFMC render.
+- **Entity edges:** an edit of AI-flagged text may not start or end in the middle of an HTML entity such as `&amp;`, and is refused for AI notes written before a fix was applied.
+
+## My call, Phase 2 demo diagnostics and more typed fixes (2026-12-02; confirm or overrule)
+- **Each failed model try now says why** (`model_attempt` with `reason`: `status`, `timeout`, `no-connection`, `bad-reply`, `too-large`, `cancelled`), plus the HTTP status when there is one.
+- **Reply preview is opt-in** (`logReplies` in `config/models.demo.json`, on in the shipped demo file): a `model_reply` log line with the reply size, why the model stopped (`finish`) and the first 400 characters of its text, or a note when the model sent no text. It exists only for the synthetic samples in demo mode. Replies are otherwise never logged or stored; only the validated findings and explanations are kept. Turn it off by setting `logReplies` to false.
+- **More typed fixes:** vague link text (A11Y-002, type what the link should say), small text (A11Y-005 when it is a pixel font size, type a number; contrast findings still have none), suspicious, mismatched, redirecting and not-found links (LINK-007/008/010/011, type a web address) and leftover placeholder text in the page (TXT-001, type your wording). Still without a typed fix: preheader problems (PRE-001, the preheader is not HTML and would need its own form like the subject), contrast, heading order, layout-table role, spam signals, missing postal address and clipping size.
+
+- **Fourth demo model added (2026-12-02):** `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` is last in the list. The overall stage limit (`timeoutMs`) is now 60 s so four 10 s tries, plus the one polite retry on the last model, fit.
+
+## My call, Phase 2 demo models, round three (2026-12-02; confirm or overrule)
+- **Why the demo timed out:** all four nemotron models and `openrouter/free` are reasoning models (they think before they answer), and the request set no limit on thinking. The request now asks for `reasoning: { effort: "low", exclude: true }` and `max_tokens: 2048`, so a short task can fit a short budget. This is a reasoned fix, not yet confirmed by a live call.
+- **`openrouter/free`** (the free router) is the fifth and last model. Overall stage limit is 75 s (five 10 s tries, plus the one polite retry on the last).
+- **`npm run demo:probe`** asks each model one fixed question and prints time and outcome. It sends no email content and prints no key; it exists so slow or dead models can be told apart from a bug without guessing.
+- **Hard stop agreed with the owner:** one more live attempt; if it fails, the demo falls back to a labeled recorded answer and work moves to Phase 3 (`docs/phase3-outline.md`).

@@ -64,7 +64,7 @@ async function startFake(): Promise<{ baseUrl: string; seen: Seen }> {
   return { baseUrl: `http://127.0.0.1:${(fake.address() as AddressInfo).port}/v1`, seen };
 }
 
-async function demoRoot(baseUrl: string): Promise<string> {
+async function demoRoot(baseUrl: string, extra: Record<string, unknown> = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "yuniro-demo-"));
   temps.push(root);
   await cp(join(repo, "config"), join(root, "config"), { recursive: true });
@@ -73,7 +73,13 @@ async function demoRoot(baseUrl: string): Promise<string> {
     JSON.stringify({
       activeProvider: "hosted-demo",
       allowedProviders: ["stub", "hosted-demo"],
-      hostedDemo: { baseUrl, model: "example/free:free", acknowledgeEgress: true, timeoutMs: 5000 },
+      hostedDemo: {
+        baseUrl,
+        model: "example/free:free",
+        acknowledgeEgress: true,
+        timeoutMs: 5000,
+        ...extra,
+      },
     }),
   );
   return root;
@@ -276,5 +282,45 @@ describe("demo mode needs its own switch and its own key", () => {
     running.push(r);
     const base = `http://127.0.0.1:${r.port}`;
     expect(await (await fetch(base + "/api/demo-samples")).json()).toEqual([]);
+  });
+});
+
+describe("debug logging of model replies", () => {
+  async function samplePick(base: string) {
+    const [spring] = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      id: string;
+      html: string;
+      subject?: string;
+      preheader?: string;
+    }>;
+    return spring!;
+  }
+
+  it("is off by default: no reply text is logged, only the attempts", async () => {
+    const { baseUrl } = await startFake();
+    logs.length = 0;
+    const r = await go(await demoRoot(baseUrl), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const s = await samplePick(base);
+    await analyse(base, { html: s.html, subject: s.subject!, preheader: s.preheader! });
+    expect(logs.some((l) => l.event === "model_reply")).toBe(false);
+    expect(logs.some((l) => l.event === "model_attempt" && l.ok === true)).toBe(true);
+  });
+
+  it("with logReplies on, logs a short preview of each reply (never the key or the whole email)", async () => {
+    const { baseUrl } = await startFake();
+    logs.length = 0;
+    const r = await go(await demoRoot(baseUrl, { logReplies: true }), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const s = await samplePick(base);
+    await analyse(base, { html: s.html, subject: s.subject!, preheader: s.preheader! });
+    const replies = logs.filter((l) => l.event === "model_reply");
+    expect(replies.length).toBe(2); // the review and the explainer
+    for (const rep of replies) {
+      expect(String(rep.preview).length).toBeLessThanOrEqual(400);
+      expect(typeof rep.chars).toBe("number");
+    }
+    expect(JSON.stringify(logs)).not.toContain(KEY);
+    expect(JSON.stringify(replies)).not.toContain("<!DOCTYPE"); // a reply preview is not the email
   });
 });
