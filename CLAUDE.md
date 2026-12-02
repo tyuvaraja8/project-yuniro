@@ -23,7 +23,7 @@ SFMC is the first platform, delivered through a profile system so other platform
 
 ## Scope and how to work
 
-- **Phase 1 (SPEC section 18) is the whole scope.** Do not build Phase 2 or 3 features.
+- **Phases 1 and 2 are built; Phase 3 (production seams, `docs/phase3-outline.md`) is in progress.** Work from `docs/phases.md`; do not start anything outside it without asking.
 - Build in the six milestones from SPEC section 21, in order. Do not start a milestone before the previous one meets its exit criteria:
   1. **M1** engine core
   2. **M2** rules

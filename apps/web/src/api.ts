@@ -50,9 +50,15 @@ export interface AutoFixOutcome {
   skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
 }
 
+export interface ProfileInfo {
+  id: string;
+  isDefault: boolean;
+}
+
 export interface CreateInput {
   html: string;
   brand?: string;
+  profile?: string;
   subject?: string;
   preheader?: string;
 }
@@ -111,6 +117,7 @@ export interface Api {
   dismiss(id: string, patchId: string): Promise<Patch>;
   health(): Promise<Health>;
   brands(): Promise<BrandInfo[]>;
+  profiles(): Promise<ProfileInfo[]>;
   demoSamples(): Promise<DemoSample[]>;
   /** Turn a typed value into a proposed fix (not applied). */
   guidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
@@ -164,6 +171,7 @@ export function createApi(env: ApiEnv): Api {
       call(`/api/analyses/${id}/patches/${enc(patchId)}/dismiss`, { method: "POST" }),
     health: () => call("/api/health"),
     brands: () => call("/api/brands"),
+    profiles: () => call("/api/profiles"),
     demoSamples: () => call("/api/demo-samples"),
     autoFixes: (id) => call(`/api/analyses/${id}/auto-fixes`, { method: "POST" }, {}),
     changeSubject: (id, value) => call(`/api/analyses/${id}/subject`, { method: "PUT" }, { value }),

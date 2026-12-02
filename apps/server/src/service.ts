@@ -34,6 +34,8 @@ import {
   type InputChange,
   type LinkResult,
   type Patch,
+  type PlatformProfile,
+  type ProfileInfo,
   type PatchStatus,
   type Report,
   type StageName,
@@ -67,6 +69,12 @@ export interface ServiceDeps {
   brand?: BrandConfig;
   brands?: Record<string, BrandConfig>;
   defaultBrand?: string;
+  /** Extra platform profiles by id (the built-in `sfmc` profile is always there). */
+  profiles?: Record<string, PlatformProfile>;
+  /** Where analyses run. Default: right away, in this process. */
+  queue?: JobQueue;
+  /** Told once when an analysis finishes: ids and counts only. May be slow or fail; neither matters. */
+  onComplete?: (summary: CompletionSummary) => void | Promise<void>;
   /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
   advisory?: AdvisoryProvider;
   advisoryTimeoutMs?: number;
@@ -78,6 +86,29 @@ export interface ServiceDeps {
   newId?: () => string;
   /** Structured log lines: ids, stages and durations only, never email content. */
   log?: (entry: Record<string, unknown>) => void;
+}
+
+/**
+ * Where the analysis pipeline runs. The default runs it at once in this process; a real work queue
+ * (another process, another machine) only has to implement this and call the job when it is ready.
+ */
+export interface JobQueue {
+  enqueue(job: () => Promise<void>): Promise<void>;
+}
+
+export const inlineQueue: JobQueue = { enqueue: (job) => job() };
+
+/** What a finished analysis tells the outside world. Never the email, subject or any finding text. */
+export interface CompletionSummary {
+  id: string;
+  finishedAt: string;
+  brand: string;
+  profile: string;
+  verdict: "go" | "no-go";
+  blockers: number;
+  warnings: number;
+  findings: number;
+  elapsedMs: number;
 }
 
 export interface PatchView extends Patch {
@@ -124,6 +155,7 @@ export interface AnalysisService {
   exportHtml(id: string): Promise<string>;
   health(): Health;
   listBrands(): BrandInfo[];
+  listProfiles(): ProfileInfo[];
   /** Synthetic demo samples to load into the Analyze page; empty unless demo mode is on. */
   listDemoSamples(): DemoSample[];
 }
@@ -203,6 +235,20 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     if (!found) throw new Error("This analysis used a brand ruleset that is no longer available.");
     return found;
   };
+  // the built-in SFMC profile is always there and can not be replaced; others come from config/profiles
+  const profiles = new Map<string, PlatformProfile>([
+    ...Object.entries(deps.profiles ?? {}).filter(([id]) => id !== "sfmc"),
+    ["sfmc", sfmcProfile],
+  ]);
+  const defaultProfileId = "sfmc";
+  /** The platform profile an analysis was started with. */
+  const profileOf = (s: Session): PlatformProfile => {
+    const found = profiles.get(s.input.profile);
+    if (!found)
+      throw new Error("This analysis used a platform profile that is no longer available.");
+    return found;
+  };
+  const queue = deps.queue ?? inlineQueue;
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? ((): string => randomBytes(16).toString("hex"));
   const log = deps.log ?? ((): void => undefined);
@@ -280,6 +326,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
         ...(s.input.preheader !== undefined ? { preheader: s.input.preheader } : {}),
         brand: brandOf(s),
+        profile: profileOf(s),
         links: s.links,
       },
       {
@@ -309,6 +356,31 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     });
     await emit(id, { type: "stage", data: { name, ...patch } });
   };
+
+  /** Hand the hook the counts of a finished analysis; whatever it does, the analysis is not affected. */
+  async function tellHook(id: string, elapsedMs: number): Promise<void> {
+    try {
+      const s = await load(id);
+      const open = s.findings.filter((f) => f.status === "open" && f.source === "rule");
+      const summary: CompletionSummary = {
+        id,
+        finishedAt: new Date(now()).toISOString(),
+        brand: s.input.brand ?? defaultBrandId ?? "",
+        profile: s.input.profile,
+        verdict: s.verdict?.result ?? "no-go",
+        blockers: s.verdict?.openBlockers.length ?? 0,
+        warnings: open.filter((f) => f.severity === "warning").length,
+        findings: open.length,
+        elapsedMs,
+      };
+      const result = deps.onComplete?.(summary);
+      if (result && typeof (result as Promise<void>).catch === "function") {
+        void (result as Promise<void>).catch(() => log({ event: "hook_failed", id }));
+      }
+    } catch {
+      log({ event: "hook_failed", id });
+    }
+  }
 
   async function pipeline(id: string, startedAt: number): Promise<void> {
     let current: StageName = "parse";
@@ -340,6 +412,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         ...(base.input.subject !== undefined ? { subject: base.input.subject } : {}),
         ...(base.input.preheader !== undefined ? { preheader: base.input.preheader } : {}),
         brand: brandOf(base),
+        profile: profileOf(base),
       });
       if (checker.mode === "off" || requests.length === 0) {
         await setStage(id, "links", { state: "skipped", ms: 0 });
@@ -516,6 +589,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       await emit(id, { type: "complete", data: { elapsedMs } }).catch(() => undefined);
       running.delete(id);
       log({ event: "analysis_complete", id, elapsedMs });
+      if (deps.onComplete) await tellHook(id, elapsedMs);
     }
   }
 
@@ -524,6 +598,9 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       const brandId = request.brand ?? defaultBrandId;
       if (!brands.has(brandId)) {
         throw new ServiceError(400, { error: "invalid_input", fields: ["brand"] });
+      }
+      if (!profiles.has(request.profile)) {
+        throw new ServiceError(400, { error: "invalid_input", fields: ["profile"] });
       }
       const id = newId();
       const startedAt = now();
@@ -535,7 +612,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           brand: brandId,
           ...(request.subject !== undefined ? { subject: request.subject } : {}),
           ...(request.preheader !== undefined ? { preheader: request.preheader } : {}),
-          profile: "sfmc",
+          profile: request.profile,
           llmEnabled: false, // reserved; any advisory provider is set up on the server, never per request
         },
         stages: Object.fromEntries(STAGES.map((n) => [n, { state: "pending" }])) as Record<
@@ -553,7 +630,23 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       await storage.create(session);
       running.add(id);
       log({ event: "analysis_created", id });
-      return { id, done: pipeline(id, startedAt) };
+      // the queue decides when it runs; a queue that refuses the job must not leave it "running" forever
+      const done = queue
+        .enqueue(() => pipeline(id, startedAt))
+        .catch(async () => {
+          log({ event: "queue_failed", id });
+          await withLock(id, async () => {
+            const s = await load(id);
+            s.stages.parse = { state: "failed" };
+            s.complete = true;
+            await storage.save(s);
+          }).catch(() => undefined);
+          await emit(id, { type: "complete", data: { elapsedMs: now() - startedAt } }).catch(
+            () => undefined,
+          );
+          running.delete(id);
+        });
+      return { id, done };
     },
 
     async get(id) {
@@ -678,9 +771,9 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
             .map((p) => p.id),
         );
         const candidates = s.findings.filter((f) => !f.patchIds.some((pid) => waiting.has(pid)));
-        const built = buildAutoFixes(parse(state.original, sfmcProfile), candidates, {
+        const built = buildAutoFixes(parse(state.original, profileOf(s)), candidates, {
           brand: brandOf(s),
-          profile: sfmcProfile,
+          profile: profileOf(s),
           ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
         });
         let patches = [...state.patches];
@@ -740,7 +833,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
             message: "That AI note is out of date because a fix was applied after it was written.",
           });
         }
-        const built = buildGuidedPatch(parse(s.state.original, sfmcProfile), finding, value);
+        const built = buildGuidedPatch(parse(s.state.original, profileOf(s)), finding, value);
         if (!built.ok) {
           throw new ServiceError(400, {
             error: "invalid_input",
@@ -839,6 +932,9 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
 
     listBrands: () =>
       [...brands.keys()].sort().map((id) => ({ id, isDefault: id === defaultBrandId })),
+
+    listProfiles: () =>
+      [...profiles.keys()].sort().map((pid) => ({ id: pid, isDefault: pid === defaultProfileId })),
 
     listDemoSamples: () => (deps.demoSamples ?? []).map((d) => ({ ...d })),
   };

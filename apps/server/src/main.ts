@@ -1,9 +1,11 @@
-import { readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   AppConfigSchema,
   BrandConfigSchema,
   BrandIdSchema,
+  PlatformProfileSchema,
+  type PlatformProfile,
   type BrandConfig,
   ModelsConfigSchema,
   type AppConfig,
@@ -12,7 +14,7 @@ import { createDemoGate, type AdvisoryProvider } from "@yuniro/engine";
 import { createHostedDemoProvider, createLinkChecker } from "@yuniro/engine/network";
 import { loadDemoSamples } from "./demo.js";
 import { createApp, type App } from "./http.js";
-import { createAnalysisService, type AnalysisService } from "./service.js";
+import { createAnalysisService, type AnalysisService, type CompletionSummary } from "./service.js";
 import { createLiveStaticFiles, loadStaticFiles } from "./static.js";
 import { createFileStorage } from "./storage/file.js";
 import { createMemoryStorage } from "./storage/memory.js";
@@ -154,6 +156,35 @@ export async function startServer(options: StartOptions): Promise<Running> {
     );
   }
 
+  // every file in config/profiles is a platform profile; its id is the file name (sfmc is built in)
+  const extraProfiles: Record<string, PlatformProfile> = {};
+  const profileDir = join(configDir, "profiles");
+  let profileFiles: string[] = [];
+  try {
+    profileFiles = (await readdir(profileDir, { withFileTypes: true }))
+      .filter((e) => e.isFile() && e.name.endsWith(".json"))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    /* no profiles folder: only the built-in SFMC profile */
+  }
+  for (const file of profileFiles) {
+    const id = file.slice(0, -".json".length);
+    if (id === "sfmc") {
+      throw new Error(`Profile file ${file} can not be used: sfmc is built in and reserved.`);
+    }
+    const parsed = PlatformProfileSchema.safeParse(
+      await readJson(join(profileDir, file), `profile file ${file}`),
+    );
+    if (!parsed.success) throw explain(`profile file ${file}`, parsed.error);
+    if (parsed.data.id !== id) {
+      throw new Error(
+        `Profile file ${file}: its id "${parsed.data.id}" must match the file name (${id}).`,
+      );
+    }
+    extraProfiles[id] = parsed.data;
+  }
+
   const resolve = (p: string): string => (isAbsolute(p) ? p : join(options.root, p));
 
   let recorded: unknown;
@@ -180,6 +211,20 @@ export async function startServer(options: StartOptions): Promise<Running> {
     ...(advisoryTimeoutMs !== undefined ? { advisoryTimeoutMs } : {}),
     ...(advisoryTasks ? { advisoryTasks } : {}),
     demoSamples,
+    profiles: extraProfiles,
+    ...(config.hooks.dropFolder
+      ? {
+          onComplete: async (summary: CompletionSummary) => {
+            // one small file per finished analysis: ids and counts, never the email
+            const dir = resolvePath(config.hooks.dropFolder as string);
+            await mkdir(dir, { recursive: true });
+            await writeFile(
+              join(dir, `${summary.id}.json`),
+              JSON.stringify(summary, null, 2) + "\n",
+            );
+          },
+        }
+      : {}),
     log,
   });
   const webDir = options.webDir ?? join(options.root, "dist", "web");

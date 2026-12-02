@@ -171,6 +171,9 @@ export const BrandIdSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9._-]+$/, "a brand id is a plain file name");
 
+export const ProfileInfoSchema = z.object({ id: z.string().min(1), isDefault: z.boolean() });
+export type ProfileInfo = z.infer<typeof ProfileInfoSchema>;
+
 export const BrandInfoSchema = z.object({ id: BrandIdSchema, isDefault: z.boolean() });
 export type BrandInfo = z.infer<typeof BrandInfoSchema>;
 
@@ -180,7 +183,7 @@ export const AnalysisInputSchema = z.object({
   brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
-  profile: z.literal("sfmc"),
+  profile: z.string().min(1).max(32),
   llmEnabled: z.boolean(),
 });
 export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
@@ -275,7 +278,11 @@ export const CreateAnalysisRequestSchema = z.object({
   brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
-  profile: z.literal("sfmc").default("sfmc"),
+  /** A profile id from GET /api/profiles; sfmc when left out. */
+  profile: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,31}$/, "a profile id is a short lowercase name")
+    .default("sfmc"),
   llm: z.boolean().default(false),
 });
 export type CreateAnalysisRequest = z.infer<typeof CreateAnalysisRequestSchema>;

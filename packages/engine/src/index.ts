@@ -14,4 +14,5 @@ export * from "./llm/demo.js";
 export { allChecks, RULE_CATALOG, RULE_IDS } from "./checks/index.js";
 export type { Check, CheckContext, Proposal } from "./checks/index.js";
 export { sfmcProfile } from "./profiles/sfmc.js";
+export { PlatformProfileSchema, ProfileIdSchema } from "./profiles/schema.js";
 export type { PlatformProfile } from "./profiles/types.js";

@@ -12,6 +12,7 @@ const roots: HTMLElement[] = [];
 afterEach(() => {
   brandList = [{ id: "example-brand", isDefault: true }];
   demoList = [];
+  profileList = [{ id: "sfmc", isDefault: true }];
   autoAnswer = { proposed: [], skipped: [] };
   guidedAnswer = () => ({ message: "not set" });
   for (const r of roots.splice(0)) {
@@ -40,6 +41,7 @@ let autoAnswer: {
   proposed: [],
   skipped: [],
 };
+let profileList: Array<{ id: string; isDefault: boolean }> = [{ id: "sfmc", isDefault: true }];
 let demoList: Array<{
   id: string;
   title: string;
@@ -94,6 +96,7 @@ function fake(
     },
     health: async () => health,
     brands: async () => brandList,
+    profiles: async () => profileList,
     demoSamples: async () => demoList,
     autoFixes: async () => {
       calls.push(["autoFixes"]);
@@ -1219,5 +1222,61 @@ describe("the AI rundown", () => {
     );
     expect(box.querySelector("img")).toBeNull();
     expect(box.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+});
+
+describe("the platform picker", () => {
+  const change = (el: Element, value: string): void => {
+    (el as HTMLSelectElement).value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("is a fixed, disabled label while SFMC is the only platform, and nothing about it is sent", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    await flush(60);
+    const select = root.querySelector("#profile") as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({ html: "<p>x</p>" });
+  });
+
+  it("lists every platform when there are several, starts on the default, and sends the chosen one", async () => {
+    profileList = [
+      { id: "generic", isDefault: false },
+      { id: "sfmc", isDefault: true },
+    ];
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    const select = await waitFor(() => {
+      const el = root.querySelector("#profile") as HTMLSelectElement | null;
+      return el && !el.disabled ? el : null;
+    }, "the picker");
+    expect([...select.options].map((o) => o.value)).toEqual(["generic", "sfmc"]);
+    expect(select.value).toBe("sfmc");
+    change(select, "generic");
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({
+      html: "<p>x</p>",
+      profile: "generic",
+    });
+  });
+
+  it("shows which platform an analysis used", async () => {
+    const root = mount(
+      fake(
+        makeAnalysis({
+          input: { html: "<p>x</p>", profile: "generic", llmEnabled: false },
+        }),
+      ).api,
+    );
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.textContent).toContain("Platform: generic");
   });
 });

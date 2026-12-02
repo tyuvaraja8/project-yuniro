@@ -43,6 +43,17 @@ const ServerSchema = z.object({
   port: z.number().int().min(0).max(65535).default(3000),
 });
 
+/** Optional hooks. Off unless configured, and they only ever carry ids and counts, never content. */
+const HooksSchema = z
+  .object({
+    /** A plain folder name under the project root; one small JSON file is written per finished analysis. */
+    dropFolder: z
+      .string()
+      .regex(/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/, "dropFolder is a plain folder name, not a path")
+      .optional(),
+  })
+  .default({});
+
 export const AppConfigSchema = z.object({
   /** File name (no path) of a brand ruleset in config/brands/. */
   brand: z
@@ -53,5 +64,6 @@ export const AppConfigSchema = z.object({
   server: ServerSchema.default({ host: "127.0.0.1", port: 3000 }),
   linkCheck: LinkCheckSchema.default({ mode: "off", acknowledgeEgress: false }),
   storage: StorageSchema.default({ mode: "memory", ttlSeconds: 3600 }),
+  hooks: HooksSchema,
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

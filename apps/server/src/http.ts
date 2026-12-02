@@ -366,6 +366,11 @@ export function createApp(options: AppOptions): App {
       return "GET /api/brands";
     }
 
+    if (method === "GET" && parts.length === 2 && parts[1] === "profiles") {
+      send(res, 200, service.listProfiles());
+      return "GET /api/profiles";
+    }
+
     if (method === "GET" && parts.length === 2 && parts[1] === "demo-samples") {
       send(res, 200, service.listDemoSamples());
       return "GET /api/demo-samples";

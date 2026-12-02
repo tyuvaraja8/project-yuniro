@@ -167,6 +167,7 @@ describe("the bundle is self-contained", () => {
     // bundle ships neither the demo config nor the demo samples, so demo mode cannot be switched on.
     expect(server).not.toMatch(/api\.anthropic\.com|api\.openai\.com|huggingface\.co/i);
     expect(server).not.toMatch(/openrouter\.ai\/api\/v1\/chat/i); // no hard-wired call target
+    expect(existsSync(join(dir, "config", "profiles", "generic.json"))).toBe(true); // a second platform ships as data
     expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);
     expect(existsSync(join(dir, "fixtures", "demo"))).toBe(false);
     expect(existsSync(join(dir, "config", "models.demo.json"))).toBe(false);

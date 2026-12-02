@@ -47,6 +47,7 @@ await buildWeb(`${out}/web`);
 
 // the shipped settings: link checking off, memory storage, loopback only, stub provider only
 await cp("config/brands", `${out}/config/brands`, { recursive: true });
+await cp("config/profiles", `${out}/config/profiles`, { recursive: true });
 await copyFile("config/app.json", `${out}/config/app.json`);
 await copyFile("config/models.json", `${out}/config/models.json`);
 
