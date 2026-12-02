@@ -12,6 +12,31 @@ export interface FileStorageOptions {
 
 const isMissing = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 
+const LOCKED = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/**
+ * Replace a file by renaming a finished temp file over it. On Windows that can fail for a moment
+ * when antivirus or the indexer is reading the target, so a lock error is tried again a few times
+ * (about 150 ms in all) before it is reported.
+ */
+export async function renameWithRetry(
+  rename: (from: string, to: string) => Promise<void>,
+  from: string,
+  to: string,
+  options: { wait?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (attempt >= 5 || code === undefined || !LOCKED.has(code)) throw e;
+      await wait(10 * (attempt + 1));
+    }
+  }
+}
+
 /**
  * The optional local store: one folder per analysis (`session.json` and an `events.ndjson` log)
  * under the configured directory. Every analysis is purged on start, and expired ones are dropped
@@ -46,7 +71,7 @@ export async function createFileStorage(options: FileStorageOptions): Promise<St
     const dir = folder(s.id);
     const tmp = join(dir, `session.json.${process.pid}.tmp`);
     await writeFile(tmp, JSON.stringify(s), "utf8");
-    await rename(tmp, join(dir, "session.json"));
+    await renameWithRetry(rename, tmp, join(dir, "session.json"));
   };
 
   /** The session, undefined when there is none, or "corrupt" when the file cannot be understood. */

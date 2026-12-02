@@ -43,6 +43,41 @@ const ServerSchema = z.object({
   port: z.number().int().min(0).max(65535).default(3000),
 });
 
+/** Folder names a drop folder must never use: project folders, and names Windows treats as devices. */
+const RESERVED_FOLDERS = new Set([
+  "config",
+  "src",
+  "dist",
+  "docs",
+  "apps",
+  "packages",
+  "scripts",
+  "fixtures",
+  "web",
+  "node_modules",
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`),
+]);
+
+/** Optional hooks. Off unless configured, and they only ever carry ids and counts, never content. */
+const HooksSchema = z
+  .object({
+    /** A plain folder name under the project root; one small JSON file is written per finished analysis. */
+    dropFolder: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "dropFolder is a plain folder name, not a path")
+      .refine((n) => !RESERVED_FOLDERS.has(n.toLowerCase()), {
+        message:
+          "dropFolder can not be a project folder or a device name; pick a new name such as hook-drop",
+      })
+      .optional(),
+  })
+  .default({});
+
 export const AppConfigSchema = z.object({
   /** File name (no path) of a brand ruleset in config/brands/. */
   brand: z
@@ -53,5 +88,6 @@ export const AppConfigSchema = z.object({
   server: ServerSchema.default({ host: "127.0.0.1", port: 3000 }),
   linkCheck: LinkCheckSchema.default({ mode: "off", acknowledgeEgress: false }),
   storage: StorageSchema.default({ mode: "memory", ttlSeconds: 3600 }),
+  hooks: HooksSchema,
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

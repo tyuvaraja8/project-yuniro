@@ -58,6 +58,10 @@ const payloads: Array<[string, string, BrandConfig?]> = [
   ["colors without end", shell(`<p style="${"color:#".repeat(MB / 14)}">x</p>`)],
   ["tokens", shell(`<p>${"%%a".repeat(MB / 6)}</p>`)],
   ["exclamations", shell(`<p>${"!".repeat(MB)}</p>`)],
+  ["offer-like phrases", shell(`<p>${"save 1% ".repeat(MB / 8)}</p>`)],
+  ["offers with no number", shell(`<p>${"up to ".repeat(MB / 6)}</p>`)],
+  ["date-like phrases", shell(`<p>${"Mon, Jan ".repeat(MB / 9)}</p>`)],
+  ["many near-dates", shell(`<p>${"Fri, Mar 14, 202 ".repeat(MB / 17)}</p>`)],
 ];
 
 describe("hostile input does not make the checks slow", () => {

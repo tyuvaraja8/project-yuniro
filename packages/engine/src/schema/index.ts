@@ -171,6 +171,9 @@ export const BrandIdSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9._-]+$/, "a brand id is a plain file name");
 
+export const ProfileInfoSchema = z.object({ id: z.string().min(1), isDefault: z.boolean() });
+export type ProfileInfo = z.infer<typeof ProfileInfoSchema>;
+
 export const BrandInfoSchema = z.object({ id: BrandIdSchema, isDefault: z.boolean() });
 export type BrandInfo = z.infer<typeof BrandInfoSchema>;
 
@@ -180,7 +183,7 @@ export const AnalysisInputSchema = z.object({
   brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
-  profile: z.literal("sfmc"),
+  profile: z.string().min(1).max(32),
   llmEnabled: z.boolean(),
 });
 export type AnalysisInput = z.infer<typeof AnalysisInputSchema>;
@@ -210,6 +213,8 @@ export const GuidedOfferSchema = z.object({
   kind: z.enum(["url", "alt", "subject", "fallback", "text", "linktext", "size"]),
   label: z.string(),
   hint: z.string(),
+  /** Id of a proposed (not applied) fix for this finding, when one exists (typed or suggested). */
+  proposed: z.string().optional(),
 });
 export type GuidedOfferShape = z.infer<typeof GuidedOfferSchema>;
 
@@ -221,6 +226,13 @@ export const InputChangeSchema = z.object({
   at: z.string(),
 });
 export type InputChange = z.infer<typeof InputChangeSchema>;
+
+/** A short plain-English rundown of the findings, written by a model (advisory only). */
+export const RundownSchema = z.object({
+  text: z.string().min(1).max(700),
+  source: z.literal("llm"),
+});
+export type Rundown = z.infer<typeof RundownSchema>;
 
 /** One open blocker's place in the ranked list, with the reason in plain English. */
 export const RankingEntrySchema = z.object({
@@ -244,6 +256,8 @@ export const AnalysisSchema = z.object({
   ranking: z.array(RankingEntrySchema).default([]),
   /** Plain-English summary built from the deterministic findings. */
   summary: SummarySchema.default({ headline: "", points: [], notes: [] }),
+  /** AI rundown of the findings (demo mode only). Cleared when a person changes anything. */
+  rundown: RundownSchema.optional(),
   /** AI explanations of AMPscript (demo mode only; empty otherwise). They never affect the verdict. */
   explanations: z.array(ExplanationSchema).default([]),
   /** Findings that can be fixed by typing a value; the screens show a form for each. */
@@ -264,7 +278,11 @@ export const CreateAnalysisRequestSchema = z.object({
   brand: BrandIdSchema.optional(),
   subject: z.string().optional(),
   preheader: z.string().optional(),
-  profile: z.literal("sfmc").default("sfmc"),
+  /** A profile id from GET /api/profiles; sfmc when left out. */
+  profile: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,31}$/, "a profile id is a short lowercase name")
+    .default("sfmc"),
   llm: z.boolean().default(false),
 });
 export type CreateAnalysisRequest = z.infer<typeof CreateAnalysisRequestSchema>;
@@ -292,6 +310,7 @@ export const StreamEventSchema = z.discriminatedUnion("type", [
     data: StageStateSchema.extend({ name: StageNameSchema }),
   }),
   z.object({ type: z.literal("findings"), data: z.object({ findings: z.array(FindingSchema) }) }),
+  z.object({ type: z.literal("rundown"), data: z.object({ text: z.string() }) }),
   z.object({
     type: z.literal("explanations"),
     data: z.object({ explanations: z.array(ExplanationSchema) }),

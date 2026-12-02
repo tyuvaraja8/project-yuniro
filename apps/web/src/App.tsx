@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Api, BrandInfo, DemoSample, Health } from "./api.js";
+import type { Api, BrandInfo, DemoSample, Health, ProfileInfo } from "./api.js";
 import { Banner } from "./components/Banner.js";
 import { Explanations } from "./components/Explanations.js";
 import { Breakdown, Blockers, MarkedOk, Warnings } from "./components/Findings.js";
@@ -32,6 +32,7 @@ function InputPanel({
   busy,
   open,
   brands,
+  profiles,
   demos,
   onAnalyze,
   onClear,
@@ -40,14 +41,24 @@ function InputPanel({
   busy: boolean;
   open: boolean;
   brands: BrandInfo[];
+  profiles: ProfileInfo[];
   demos: DemoSample[];
-  onAnalyze(input: { html: string; brand?: string; subject?: string; preheader?: string }): void;
+  onAnalyze(input: {
+    html: string;
+    brand?: string;
+    profile?: string;
+    subject?: string;
+    preheader?: string;
+  }): void;
   onClear(): void;
 }) {
   const [html, setHtml] = useState("");
   const [subject, setSubject] = useState("");
   const [preheader, setPreheader] = useState("");
   const [brand, setBrand] = useState<string | undefined>();
+  const [profile, setProfile] = useState<string | undefined>();
+  const defaultProfile = profiles.find((p) => p.isDefault)?.id ?? "sfmc";
+  const chosenProfile = profile ?? defaultProfile;
   const [problem, setProblem] = useState<string | undefined>();
   const chosenBrand = brand ?? brands.find((b) => b.isDefault)?.id ?? brands[0]?.id;
 
@@ -60,6 +71,7 @@ function InputPanel({
     onAnalyze({
       html,
       ...(brands.length > 1 && chosenBrand ? { brand: chosenBrand } : {}),
+      ...(chosenProfile !== defaultProfile ? { profile: chosenProfile } : {}),
       ...(subject.trim() !== "" ? { subject } : {}),
       ...(preheader.trim() !== "" ? { preheader } : {}),
     });
@@ -135,8 +147,22 @@ function InputPanel({
         )}
         <label>
           Platform
-          <select id="profile" disabled aria-label="Platform profile">
-            <option>Salesforce Marketing Cloud (SFMC)</option>
+          <select
+            id="profile"
+            aria-label="Platform profile"
+            disabled={profiles.length < 2}
+            value={chosenProfile}
+            onChange={(e) => setProfile((e.target as HTMLSelectElement).value)}
+          >
+            {profiles.length < 2 ? (
+              <option value="sfmc">Salesforce Marketing Cloud (SFMC)</option>
+            ) : (
+              profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id === "sfmc" ? "Salesforce Marketing Cloud (SFMC)" : p.id}
+                </option>
+              ))
+            )}
           </select>
         </label>
         {problem && (
@@ -202,6 +228,7 @@ export function App({ api }: { api: Api }) {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [health, setHealth] = useState<Health | undefined>();
   const [brands, setBrands] = useState<BrandInfo[]>([]);
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
   const [demos, setDemos] = useState<DemoSample[]>([]);
   const session = useSession(api, route.id);
   const { state } = session;
@@ -215,6 +242,7 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     api.health().then(setHealth, () => undefined);
     api.brands().then(setBrands, () => undefined);
+    api.profiles().then(setProfiles, () => undefined);
     api.demoSamples().then(setDemos, () => undefined);
   }, [api]);
 
@@ -244,6 +272,9 @@ export function App({ api }: { api: Api }) {
     subject: analysis?.input.subject ?? "",
     changeSubject: session.changeSubject,
   };
+  const suggestable = (analysis?.guided ?? []).some(
+    (g) => g.kind !== "subject" && g.kind !== "text",
+  );
 
   const needAnalysis = (
     <p class="empty">
@@ -305,6 +336,7 @@ export function App({ api }: { api: Api }) {
               busy={state.starting || state.busy}
               open={!analysis}
               brands={brands}
+              profiles={profiles}
               demos={demos}
               onAnalyze={(i) => void analyze(i)}
               onClear={() => {
@@ -325,8 +357,26 @@ export function App({ api }: { api: Api }) {
                 {analysis.input.brand && (
                   <p class="muted brand-line">Brand ruleset: {analysis.input.brand}</p>
                 )}
+                {analysis.input.profile !== "sfmc" && (
+                  <p class="muted brand-line">Platform: {analysis.input.profile}</p>
+                )}
                 <Summary analysis={analysis} />
                 <Progress analysis={analysis} {...(health ? { health } : {})} />
+                {suggestable && state.finished && (
+                  <div class="auto-fixes">
+                    <button
+                      type="button"
+                      disabled={state.busy}
+                      onClick={() => void session.autoFixes()}
+                    >
+                      Auto fixes
+                    </button>
+                    <span class="muted">
+                      Fills in a suggested value wherever one can be worked out. Nothing is applied
+                      until you accept it.
+                    </span>
+                  </div>
+                )}
                 <Blockers analysis={analysis} patches={state.patches} actions={actions} />
                 <MarkedOk analysis={analysis} actions={actions} />
                 <Breakdown analysis={analysis} />

@@ -208,6 +208,18 @@ export function useSession(api: Api, initialId?: string) {
           ? `${out.rejected.length} fix${out.rejected.length === 1 ? " was" : "es were"} not applied because the email changed or another fix overlaps.`
           : undefined;
       }),
+    autoFixes: () =>
+      act(async (id) => {
+        const out = await api.autoFixes(id);
+        const n = out.proposed.length;
+        const left = out.skipped.length;
+        if (n === 0) {
+          return left > 0
+            ? `No safe suggestions were found. ${left} left for you to fix by hand.`
+            : "Nothing here has a suggested fix.";
+        }
+        return `${n} suggested ${n === 1 ? "fix is" : "fixes are"} ready to review below or in the Review queue.${left > 0 ? ` ${left} left for you to fix by hand.` : ""}`;
+      }),
     changeSubject: (value: string) => act(async (id) => void (await api.changeSubject(id, value))),
     guidedFix: async (
       findingId: string,

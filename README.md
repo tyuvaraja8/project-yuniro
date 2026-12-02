@@ -78,13 +78,32 @@ network request. Open `http://127.0.0.1:3100/`:
 (`config/demo.app.json`), so the sample shows a redirect, a soft 404 and a link that could not be
 verified. Link checking stays off in the shipped `config/app.json`.
 
+### Auto fixes, platforms, hooks
+
+- **Auto fixes** (button above the blockers): proposes a suggested value for every finding that has a safe
+  one (a staging link without its staging label, alt text from the image name, a fallback from the
+  brand's token defaults, a pixel size at the brand minimum, link text from where the link goes). Each is a
+  previewed edit marked "medium risk, check it"; nothing is applied until you accept, and a value you typed
+  yourself is never replaced. Where only a person can know, the finding is left and the reason is shown.
+  No model is involved.
+- **Platforms:** a platform is a JSON file in `config/profiles/` (`generic` is included; SFMC is built in).
+  Add a file, restart, and it appears in the Platform picker. A profile holds lists such as system
+  strings, shorteners and staging labels; it does not yet change the personalization syntax the parser reads.
+- **Job queue:** analyses run through `JobQueue` in `apps/server/src/service.ts` (default: right away, in
+  this process). A real work queue implements one method.
+- **Completion hook (off by default):** set `"hooks": { "dropFolder": "hook-drop" }` in `config/app.json`
+  and each finished analysis writes one small JSON file there (id, verdict, counts, brand, profile; never
+  the email, subject or any finding text).
+
 ### AI demo (optional, synthetic samples only)
 
 `npm run demo:ai` starts the demo server with a hosted model switched on (ADR-006, amended
 2026-12-02). Only the shipped synthetic samples in `fixtures/demo/` can ever be sent to it; pasted or
-edited email is refused in code and the AI stage reads "skipped". It adds an AI review (findings
-tagged AI-suggested, capped at warning, never part of the verdict) and a plain-English explanation of
-each AMPscript block.
+edited email is refused in code and the AI stage reads "skipped". By default it asks for a short
+plain-English **rundown** of the findings (the model sees only the findings, never the email; the text is
+shown as AI-suggested and is never part of the verdict). `config/models.demo.json` can also switch on
+`review` (AI-flagged wording) and `explain` (AMPscript in plain English), which send the whole sample and
+are slow on free models.
 
 1. Put a free OpenRouter key in `.env` as `OPENROUTER_API_KEY=...` (see `.env.example`; `.env` is
    git-ignored), or set it in the shell: `$env:OPENROUTER_API_KEY = "..."`.

@@ -2,6 +2,7 @@ import type { AdvisoryProvider, AdvisoryRequest } from "../llm/advisory.js";
 import {
   buildExplainMessages,
   buildReviewMessages,
+  buildRundownMessages,
   locateQuote,
   parseModelJson,
   type ChatMessage,
@@ -283,6 +284,11 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
         found.push({ span, message: i?.message, confidence: i?.confidence });
       }
       return found;
+    },
+
+    async rundown(request, { signal }) {
+      guard(request); // the content must be a shipped sample, even though only the findings are sent
+      return askList(buildRundownMessages(request.items, request.verdict), signal);
     },
 
     async explain(request, { signal }) {

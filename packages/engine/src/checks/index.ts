@@ -6,6 +6,7 @@ import {
   textLegibilityCheck,
 } from "./a11y.js";
 import { addressCheck, unsubscribeCheck } from "./compliance.js";
+import { offerConsistencyCheck, weekdayDateCheck } from "./consistency.js";
 import { imageChecks } from "./images.js";
 import { linkChecks } from "./links.js";
 import { sizeCheck, spamSignalsCheck } from "./spam.js";
@@ -30,6 +31,8 @@ export const allChecks: readonly Check[] = [
   unsubscribeCheck,
   addressCheck,
   leftoverTextCheck,
+  offerConsistencyCheck,
+  weekdayDateCheck,
   languageCheck,
   linkTextCheck,
   headingOrderCheck,

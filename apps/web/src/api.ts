@@ -44,9 +44,21 @@ export interface DemoSample {
   preheader?: string;
 }
 
+/** What the Auto fixes button got back: edits proposed (not applied), and what it left for a person. */
+export interface AutoFixOutcome {
+  proposed: PatchView[];
+  skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+}
+
+export interface ProfileInfo {
+  id: string;
+  isDefault: boolean;
+}
+
 export interface CreateInput {
   html: string;
   brand?: string;
+  profile?: string;
   subject?: string;
   preheader?: string;
 }
@@ -105,11 +117,14 @@ export interface Api {
   dismiss(id: string, patchId: string): Promise<Patch>;
   health(): Promise<Health>;
   brands(): Promise<BrandInfo[]>;
+  profiles(): Promise<ProfileInfo[]>;
   demoSamples(): Promise<DemoSample[]>;
   /** Turn a typed value into a proposed fix (not applied). */
   guidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
   /** Replace the subject line (recorded; the checks run again). */
   changeSubject(id: string, value: string): Promise<{ verdict: Verdict }>;
+  /** Propose a suggested value for every finding that has one (nothing is applied). */
+  autoFixes(id: string): Promise<AutoFixOutcome>;
   sample(): Promise<Sample>;
   stream: OpenStream;
   streamUrl(id: string): string;
@@ -156,7 +171,9 @@ export function createApi(env: ApiEnv): Api {
       call(`/api/analyses/${id}/patches/${enc(patchId)}/dismiss`, { method: "POST" }),
     health: () => call("/api/health"),
     brands: () => call("/api/brands"),
+    profiles: () => call("/api/profiles"),
     demoSamples: () => call("/api/demo-samples"),
+    autoFixes: (id) => call(`/api/analyses/${id}/auto-fixes`, { method: "POST" }, {}),
     changeSubject: (id, value) => call(`/api/analyses/${id}/subject`, { method: "PUT" }, { value }),
     guidedFix: (id, findingId, value) =>
       call(
@@ -174,7 +191,15 @@ export function createApi(env: ApiEnv): Api {
 /** The browser's own event stream, wrapped in the OpenStream shape. */
 export const browserStream: OpenStream = (url, onMessage, onError) => {
   const source = new EventSource(url);
-  for (const type of ["stage", "findings", "explanations", "link", "verdict", "complete"]) {
+  for (const type of [
+    "stage",
+    "findings",
+    "explanations",
+    "rundown",
+    "link",
+    "verdict",
+    "complete",
+  ]) {
     source.addEventListener(type, (e) => {
       const m = e as MessageEvent<string>;
       let data: unknown = null;

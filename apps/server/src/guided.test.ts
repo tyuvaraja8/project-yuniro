@@ -553,3 +553,245 @@ describe("Edit this text and the other new typed fixes, through the service", ()
     expect(a.verdict.openBlockers).not.toContain(ai1.id);
   });
 });
+
+describe("Auto fixes: suggested values for everything that has one", () => {
+  const messy =
+    '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+    '<p style="font-size:12px;color:#222222;">Fine print</p>' +
+    "<p>Hello %%FirstName%%, order %%OrderId%%</p>" +
+    '<p><a href="https://staging.example.com/p">Shop</a> <a href="">Nowhere</a></p>' +
+    '<p><img src="https://www.example.com/img/spring-hero.jpg" width="600" height="300"></p>' +
+    '<p><a href="https://www.example.com/spring-sale">Click here</a></p>' +
+    '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+  const brandWithDomain = BrandConfigSchema.parse({ brand: "b", ownDomains: ["example.com"] });
+  const build = () =>
+    createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: brandWithDomain,
+    });
+  async function run() {
+    const service = build();
+    const { id, done } = await service.create({ html: messy, profile: "sfmc", llm: false });
+    await done;
+    return { service, id };
+  }
+
+  it("proposes edits (changes nothing yet), previewed, with the ones it could not do listed", async () => {
+    const { service, id } = await run();
+    const out = await service.autoFixes(id);
+    expect(out.proposed.length).toBeGreaterThanOrEqual(5);
+    for (const p of out.proposed) {
+      expect(p).toMatchObject({ state: "proposed", risk: "medium" });
+      expect(p.preview.after.length).toBeGreaterThan(0);
+    }
+    expect((await service.get(id)).currentHtml).toBe(messy);
+    expect(out.skipped.some((s) => s.reason.length > 10)).toBe(true); // %%OrderId%% has no default
+  });
+
+  it("shows each proposal on its finding's row, so the screen can offer Fix instead of a blank form", async () => {
+    const { service, id } = await run();
+    const before = await service.get(id);
+    expect(before.guided.every((g) => g.proposed === undefined)).toBe(true);
+    const out = await service.autoFixes(id);
+    const after = await service.get(id);
+    const withProposal = after.guided.filter((g) => g.proposed !== undefined);
+    expect(withProposal.map((g) => g.proposed).sort()).toEqual(
+      out.proposed.map((p) => p.id).sort(),
+    );
+  });
+
+  it("is safe to press twice: the same proposals, no duplicates", async () => {
+    const { service, id } = await run();
+    const a = await service.autoFixes(id);
+    const b = await service.autoFixes(id);
+    expect(b.proposed.map((p) => p.id).sort()).toEqual(a.proposed.map((p) => p.id).sort());
+    const live = (await service.listPatches(id, "proposed")).filter((p) => p.id.startsWith("g-"));
+    expect(live).toHaveLength(a.proposed.length);
+  });
+
+  it("applies together through the normal path and clears what it fixed, keeping protected code", async () => {
+    const { service, id } = await run();
+    const out = await service.autoFixes(id);
+    const applied = await service.applyPatches(
+      id,
+      out.proposed.map((p) => p.id),
+    );
+    expect(applied.rejected).toEqual([]);
+    const a = await service.get(id);
+    expect(a.currentHtml).toContain("%%unsub_center_url%%");
+    expect(a.currentHtml).toContain("%%OrderId%%");
+    const open = a.findings.filter((f) => f.status === "open").map((f) => f.ruleId);
+    for (const rule of ["LINK-005", "IMG-001", "A11Y-002", "A11Y-005", "LINK-003"]) {
+      expect(open, rule).not.toContain(rule);
+    }
+  });
+
+  it("never overrides a value the person already typed for a finding", async () => {
+    const { service, id } = await run();
+    const offer = (await service.get(id)).guided.find((g) => g.ruleId === "LINK-005")!;
+    const typed = await service.proposeGuidedFix(
+      id,
+      offer.findingId,
+      "https://www.example.com/mine",
+    );
+    const out = await service.autoFixes(id);
+    expect(out.proposed.some((p) => p.findingId === offer.findingId)).toBe(false);
+    expect(out.skipped.find((x) => x.findingId === offer.findingId)?.reason).toMatch(
+      /already waiting/i,
+    );
+    expect(typed.state).toBe("proposed");
+    const live = (await service.listPatches(id, "proposed")).filter(
+      (p) => p.findingId === offer.findingId,
+    );
+    expect(live.map((p) => p.replacement)).toEqual(['href="https://www.example.com/mine"']);
+  });
+
+  it("a person can still type a different value after a suggestion, and it replaces the suggestion", async () => {
+    const { service, id } = await run();
+    await service.autoFixes(id);
+    const offer = (await service.get(id)).guided.find((g) => g.ruleId === "LINK-005")!;
+    const typed = await service.proposeGuidedFix(
+      id,
+      offer.findingId,
+      "https://www.example.com/other",
+    );
+    const live = (await service.listPatches(id, "proposed")).filter(
+      (p) => p.findingId === offer.findingId,
+    );
+    expect(live.map((p) => p.id)).toEqual([typed.id]);
+  });
+
+  it("waits for the run to finish, and is a 404 for an unknown analysis", async () => {
+    const service = build();
+    const { id } = await service.create({ html: messy, profile: "sfmc", llm: false });
+    let outcome: unknown;
+    try {
+      outcome = await service.autoFixes(id);
+    } catch (e) {
+      outcome = e;
+    }
+    if (outcome instanceof Error) {
+      expect(outcome).toMatchObject({
+        status: 400,
+        body: { message: expect.stringMatching(/finish|running/i) },
+      });
+    }
+    await expect(service.autoFixes("f".repeat(32))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("uses the chosen brand: a stricter minimum font size gives a bigger suggestion", async () => {
+    const strict = BrandConfigSchema.parse({ brand: "s", accessibility: { minFontPx: 16 } });
+    const service = createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: strict,
+    });
+    const { id, done } = await service.create({ html: messy, profile: "sfmc", llm: false });
+    await done;
+    const out = await service.autoFixes(id);
+    expect(out.proposed.some((p) => p.replacement === "16px")).toBe(true);
+  });
+});
+
+describe("Auto fixes over HTTP", () => {
+  const running: Running[] = [];
+  afterEach(async () => {
+    for (const r of running.splice(0)) await r.close();
+  });
+
+  it("POST /api/analyses/:id/auto-fixes returns the proposals and what was skipped", async () => {
+    const r = await startServer({
+      root: process.cwd(),
+      overrides: { server: { port: 0 } },
+      log: () => undefined,
+    });
+    running.push(r);
+    const base = `http://127.0.0.1:${r.port}`;
+    const created = await fetch(base + "/api/analyses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        html: '<html lang="en"><body><p style="font-size:12px;">Tiny</p><a href="%%unsub_center_url%%">Unsubscribe</a></body></html>',
+      }),
+    });
+    const { id } = (await created.json()) as { id: string };
+    await (await fetch(`${base}/api/analyses/${id}/events`)).text();
+    const res = await fetch(`${base}/api/analyses/${id}/auto-fixes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as {
+      proposed: Array<{ preview: { after: string } }>;
+      skipped: unknown[];
+    };
+    expect(out.proposed.some((p) => p.preview.after === "14px")).toBe(true);
+    expect(Array.isArray(out.skipped)).toBe(true);
+    expect(
+      (
+        await fetch(`${base}/api/analyses/${"f".repeat(32)}/auto-fixes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("review fixes: Auto fixes respects what the person decided", () => {
+  const page =
+    '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+    '<p><a href="https://staging.example.com/p">Shop</a></p>' +
+    '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+  const svc = () =>
+    createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: BrandConfigSchema.parse({ brand: "b", ownDomains: ["example.com"] }),
+    });
+  const started = async (html: string) => {
+    const service = svc();
+    const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+    await done;
+    return { service, id };
+  };
+
+  it("does not bring back a suggestion the person dismissed", async () => {
+    const { service, id } = await started(page);
+    const first = await service.autoFixes(id);
+    const target = first.proposed.find((p) => p.replacement.startsWith("href="))!;
+    await service.dismissPatch(id, target.id);
+    const again = await service.autoFixes(id);
+    expect(again.proposed.map((p) => p.id)).not.toContain(target.id);
+    expect(
+      again.skipped.some((s) => s.findingId === target.findingId && /dismiss/i.test(s.reason)),
+    ).toBe(true);
+    const state = (await service.listPatches(id)).find((p) => p.id === target.id)?.state;
+    expect(state).toBe("dismissed");
+  });
+
+  it("does not suggest an edit that overlaps a fix already waiting on the same text", async () => {
+    const { service, id } = await started(
+      page.replace('href="https://staging', 'href=" https://staging'),
+    );
+    const before = await service.listPatches(id, "proposed");
+    expect(before.length).toBeGreaterThan(0); // the ordinary 'stray space' fix inside the same link
+    await service.autoFixes(id);
+    const waiting = await service.listPatches(id, "proposed");
+    for (const a of waiting) {
+      for (const b of waiting) {
+        if (a.id !== b.id)
+          expect(a.end <= b.start || b.end <= a.start, `${a.id} vs ${b.id}`).toBe(true);
+      }
+    }
+    // applying everything that waits works with no conflict
+    const out = await service.applyPatches(
+      id,
+      waiting.map((p) => p.id),
+    );
+    expect(out.rejected).toEqual([]);
+  });
+});

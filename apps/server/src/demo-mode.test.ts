@@ -40,6 +40,21 @@ async function startFake(): Promise<{ baseUrl: string; seen: Seen }> {
       seen.bodies.push(data);
       const body = JSON.parse(data) as { messages: Array<{ content: string }> };
       const prompt = body.messages.map((m) => m.content).join("\n");
+      if (prompt.includes("Findings, most important first")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: JSON.stringify(["Fix the alt text first, then the link wording."]),
+                },
+              },
+            ],
+          }),
+        );
+      }
       const explain = prompt.includes("explain AMPscript");
       const block = /%%\[[\s\S]*?\]%%/.exec(prompt)?.[0] ?? "";
       const reply = explain
@@ -78,6 +93,7 @@ async function demoRoot(baseUrl: string, extra: Record<string, unknown> = {}): P
         model: "example/free:free",
         acknowledgeEgress: true,
         timeoutMs: 5000,
+        tasks: ["review", "explain"],
         ...extra,
       },
     }),
@@ -123,6 +139,7 @@ async function analyse(base: string, input: Created) {
       id: string;
       source: string;
       severity: string;
+      status: string;
       message: string;
       span: { start: number; end: number };
     }>;
@@ -322,5 +339,87 @@ describe("debug logging of model replies", () => {
     }
     expect(JSON.stringify(logs)).not.toContain(KEY);
     expect(JSON.stringify(replies)).not.toContain("<!DOCTYPE"); // a reply preview is not the email
+  });
+});
+
+describe("the tight AI task: a rundown of the findings only", () => {
+  async function sample(base: string) {
+    const [spring] = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      html: string;
+      subject?: string;
+      preheader?: string;
+    }>;
+    return spring!;
+  }
+  const run = async (extra: Record<string, unknown> = { tasks: ["rundown"] }) => {
+    const { baseUrl, seen } = await startFake();
+    const r = await go(await demoRoot(baseUrl, extra), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    return { base, seen, s: await sample(base) };
+  };
+  const analyseFull = (base: string, s: { html: string; subject?: string; preheader?: string }) =>
+    analyse(base, { html: s.html, subject: s.subject!, preheader: s.preheader! }) as Promise<
+      Awaited<ReturnType<typeof analyse>> & {
+        rundown?: { text: string; source: string };
+        id: string;
+      }
+    >;
+
+  it("makes ONE small request that carries the findings and none of the email", async () => {
+    const { base, seen, s } = await run();
+    const a = await analyseFull(base, s);
+    expect(seen.count).toBe(1);
+    const sent = seen.bodies[0]!;
+    expect(sent).toContain("Findings, most important first");
+    expect(sent).not.toContain("<!DOCTYPE");
+    expect(sent).not.toContain("%%[");
+    expect(sent).not.toContain("Brightleaf Goods, 100 Sample Street"); // no email body text
+    expect(sent.length).toBeLessThan(5000);
+    expect(a.rundown).toEqual({
+      text: "Fix the alt text first, then the link wording.",
+      source: "llm",
+    });
+    expect(a.stages.llm?.state).toBe("done");
+  });
+
+  it("the rundown never changes the verdict or adds findings", async () => {
+    const { base, s } = await run();
+    const withAi = await analyseFull(base, s);
+    const { base: base2, s: s2 } = await run({ tasks: ["rundown"], logReplies: false });
+    expect((await analyseFull(base2, s2)).verdict).toEqual(withAi.verdict);
+    expect(withAi.findings.every((f) => f.source === "rule")).toBe(true);
+  });
+
+  it("is skipped, with no request, for pasted or edited content", async () => {
+    const { base, seen, s } = await run();
+    const a = await analyse(base, { html: s.html + " <!-- edited -->" });
+    expect(a.stages.llm?.state).toBe("skipped");
+    expect(seen.count).toBe(0);
+  });
+
+  it("goes stale and is cleared when a person changes anything: a fix, Mark as OK or a new subject", async () => {
+    const { base, s } = await run();
+    const a = await analyseFull(base, s);
+    expect(a.rundown).toBeDefined();
+    const blocker = a.verdict.openBlockers[0];
+    const target =
+      blocker ?? a.findings.find((f) => f.source === "rule" && f.status === "open")!.id;
+    const put = await fetch(`${base}/api/analyses/${a.id}/overrides/${target}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ note: "checked by a person" }),
+    });
+    expect(put.status).toBe(200);
+    const after = (await (await fetch(`${base}/api/analyses/${a.id}`)).json()) as {
+      rundown?: unknown;
+    };
+    expect(after.rundown).toBeUndefined();
+  });
+
+  it("the shipped demo config asks for the rundown only", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { ModelsConfigSchema } = await import("@yuniro/engine");
+    const raw = JSON.parse(readFileSync(join(repo, "config", "models.demo.json"), "utf8"));
+    expect(ModelsConfigSchema.parse(raw).hostedDemo?.tasks).toEqual(["rundown"]);
   });
 });

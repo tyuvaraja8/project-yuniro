@@ -30,6 +30,8 @@ export interface Session {
   findings: Finding[];
   verdict: Verdict | null;
   ranking: RankingEntry[];
+  /** The AI rundown of the findings (demo mode only). */
+  rundown?: { text: string };
   /** AI explanations of AMPscript (demo mode only). */
   explanations?: Explanation[];
   /** Changes a person made to the subject line (not HTML), oldest first. */

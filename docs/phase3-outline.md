@@ -1,5 +1,7 @@
 # Phase 3 outline (production seams)
 
+> **Status 2026-12-02:** built: Auto fixes (P3-A in `docs/phases.md`), the tighter AI rundown, platform profiles as files, the job queue seam, the completion hook, CONS-001 and CONS-002. Not built: a real second ESP syntax, a URL webhook, a database store, the remaining typed fixes, a local model. See `docs/phases.md`.
+
 Drawn up on 2026-12-02 so that Phase 2 can close even if live AI inference stays flaky. Scope comes from
 SPEC section 18 (Phase 3: later LLM list, persistence, integration hooks, an additional platform profile)
 plus the items parked during Phase 2. Nothing here is started.

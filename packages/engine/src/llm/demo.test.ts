@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildExplainMessages,
+  buildRundownMessages,
   buildReviewMessages,
   createDemoGate,
   locateQuote,
@@ -109,5 +110,51 @@ describe("prompts", () => {
       .map((x) => x.content)
       .join("");
     expect(text.length).toBeLessThan(60_000);
+  });
+});
+
+describe("the rundown prompt: only the findings, never the email", () => {
+  const items = [
+    {
+      rule: "LINK-005",
+      severity: "blocker",
+      message: "This link points to a staging address.",
+      text: "https://staging.example.com/p",
+    },
+    {
+      rule: "A11Y-005",
+      severity: "warning",
+      message: "This text is 12px.",
+      text: "font-size:12px",
+    },
+  ];
+  const join = (m: Array<{ content: string }>): string => m.map((x) => x.content).join(" ");
+
+  it("carries the verdict and each finding, and says to invent nothing", () => {
+    const text = join(buildRundownMessages(items, { result: "no-go", blockers: 1, warnings: 1 }));
+    expect(text).toMatch(/no-go|NO-GO/);
+    expect(text).toContain("LINK-005");
+    expect(text).toContain("staging address");
+    expect(text).toMatch(/do not (invent|add)/i);
+    expect(text).toMatch(/JSON array/);
+  });
+
+  it("is small: even thirty long findings stay well under six thousand characters", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      rule: `R-${i}`,
+      severity: "warning",
+      message: "m".repeat(400),
+      text: "t".repeat(400),
+    }));
+    expect(
+      join(buildRundownMessages(many, { result: "no-go", blockers: 0, warnings: 30 })).length,
+    ).toBeLessThan(6000);
+  });
+
+  it("never includes more than the cut-down text of each finding", () => {
+    const long = [{ rule: "X-1", severity: "info", message: "m", text: "a".repeat(5000) }];
+    expect(
+      join(buildRundownMessages(long, { result: "go", blockers: 0, warnings: 0 })),
+    ).not.toContain("a".repeat(200));
   });
 });

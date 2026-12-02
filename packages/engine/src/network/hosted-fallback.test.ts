@@ -343,3 +343,66 @@ describe("the request asks reasoning models to keep their thinking short", () =>
     });
   });
 });
+
+describe("the rundown goes through the same models and the same gate", () => {
+  const items = [
+    {
+      rule: "LINK-005",
+      severity: "blocker",
+      message: "Staging link.",
+      text: "https://staging.example.com",
+    },
+  ];
+  const verdict = { result: "no-go" as const, blockers: 1, warnings: 0 };
+  const reply = JSON.stringify({
+    choices: [{ message: { content: JSON.stringify(["Fix the staging link first."]) } }],
+  });
+
+  it("sends the findings only, not the email, and returns the model's one string", async () => {
+    const bodies: string[] = [];
+    server = createServer((req, res) => {
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        bodies.push(data);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(reply);
+      });
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    const out = await make(baseUrl, ["a/one:free"]).rundown!(
+      { ...sample, items, verdict },
+      { signal: signal() },
+    );
+    expect(out).toEqual(["Fix the staging link first."]);
+    expect(bodies[0]).toContain("Staging link.");
+    expect(bodies[0]).not.toContain("Buy now"); // the email text is not in the request
+    expect(bodies[0]).not.toContain("%%[");
+    expect(bodies[0]!.length).toBeLessThan(3000);
+  });
+
+  it("refuses a request whose content is not a shipped sample, before any model is asked", async () => {
+    const { baseUrl, asked } = await start({ "a/one:free": { status: 200, body: reply } });
+    await expect(
+      make(baseUrl, ["a/one:free"]).rundown!(
+        { html: "<p>real</p>", items, verdict },
+        { signal: signal() },
+      ),
+    ).rejects.toThrow();
+    expect(asked).toEqual([]);
+  });
+
+  it("falls back to the next model when the first is throttled", async () => {
+    const { baseUrl, asked } = await start({
+      "a/one:free": { status: 429 },
+      "a/two:free": { status: 200, body: reply },
+    });
+    const out = await make(baseUrl, ["a/one:free", "a/two:free"]).rundown!(
+      { ...sample, items, verdict },
+      { signal: signal() },
+    );
+    expect(out).toEqual(["Fix the staging link first."]);
+    expect(asked).toEqual(["a/one:free", "a/two:free"]);
+  });
+});

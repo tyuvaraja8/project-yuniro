@@ -1,0 +1,19 @@
+{
+  "id": "generic",
+  "systemStrings": [],
+  "shorteners": [
+    "bit.ly",
+    "t.co",
+    "tinyurl.com",
+    "goo.gl",
+    "ow.ly",
+    "buff.ly",
+    "is.gd",
+    "rebrand.ly",
+    "cutt.ly"
+  ],
+  "placeholderHrefs": ["tbd", "[link]", "your-link-here", "example.com"],
+  "stagingLabels": ["staging", "stage", "dev", "test", "qa"],
+  "exemptSchemes": ["mailto", "tel", "sms"],
+  "redirectFunctions": []
+}

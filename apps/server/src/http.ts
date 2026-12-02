@@ -366,6 +366,11 @@ export function createApp(options: AppOptions): App {
       return "GET /api/brands";
     }
 
+    if (method === "GET" && parts.length === 2 && parts[1] === "profiles") {
+      send(res, 200, service.listProfiles());
+      return "GET /api/profiles";
+    }
+
     if (method === "GET" && parts.length === 2 && parts[1] === "demo-samples") {
       send(res, 200, service.listDemoSamples());
       return "GET /api/demo-samples";
@@ -418,6 +423,10 @@ export function createApp(options: AppOptions): App {
       if (typeof value !== "string") throw invalid(["value"]);
       send(res, 201, await service.proposeGuidedFix(id, decode(rest[1] as string), value));
       return "POST /api/analyses/:id/findings/:findingId/guided-fix";
+    }
+    if (method === "POST" && rest.length === 1 && rest[0] === "auto-fixes") {
+      send(res, 200, await service.autoFixes(id));
+      return "POST /api/analyses/:id/auto-fixes";
     }
     if (method === "PUT" && rest.length === 1 && rest[0] === "subject") {
       const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;

@@ -116,7 +116,8 @@ describe("computeVerdict", () => {
       [],
     );
     expect(v.byCategory.image).toEqual({ pass: 2, warn: 0, fail: 0 });
-    expect(v.byCategory.content).toEqual({ pass: 1, warn: 0, fail: 0 });
+    // content holds TXT-001 and, since Phase 3, CONS-001 and CONS-002
+    expect(v.byCategory.content).toEqual({ pass: 3, warn: 0, fail: 0 });
   });
 
   it("is deterministic and does not mutate its inputs", () => {

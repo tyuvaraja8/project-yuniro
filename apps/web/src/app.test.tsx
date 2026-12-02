@@ -12,6 +12,8 @@ const roots: HTMLElement[] = [];
 afterEach(() => {
   brandList = [{ id: "example-brand", isDefault: true }];
   demoList = [];
+  profileList = [{ id: "sfmc", isDefault: true }];
+  autoAnswer = { proposed: [], skipped: [] };
   guidedAnswer = () => ({ message: "not set" });
   for (const r of roots.splice(0)) {
     render(null, r);
@@ -32,6 +34,14 @@ interface Fake {
 let guidedAnswer: (value: string) => PatchView | { message: string } = () => ({
   message: "not set",
 });
+let autoAnswer: {
+  proposed: PatchView[];
+  skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+} = {
+  proposed: [],
+  skipped: [],
+};
+let profileList: Array<{ id: string; isDefault: boolean }> = [{ id: "sfmc", isDefault: true }];
 let demoList: Array<{
   id: string;
   title: string;
@@ -86,7 +96,12 @@ function fake(
     },
     health: async () => health,
     brands: async () => brandList,
+    profiles: async () => profileList,
     demoSamples: async () => demoList,
+    autoFixes: async () => {
+      calls.push(["autoFixes"]);
+      return autoAnswer;
+    },
     changeSubject: async (_id, value) => {
       calls.push(["changeSubject", value]);
       return { verdict: analysis.verdict };
@@ -1077,5 +1092,191 @@ describe("guided fixes: wording per kind", () => {
     await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
     const row = root.querySelector("[data-finding='a']") as HTMLElement;
     expect(buttons(row, "Fix with your value")).toHaveLength(1);
+  });
+});
+
+describe("Auto fixes", () => {
+  const scenario = (withProposal = false) => {
+    const a = makeFinding("a", { message: "Staging link" });
+    const b = makeFinding("b", { message: "Other blocker", ruleId: "TOK-001" });
+    const offer = {
+      findingId: "a",
+      ruleId: "LINK-005",
+      kind: "url" as const,
+      label: "Web address for this link",
+      hint: "Starts with https://www.",
+      ...(withProposal ? { proposed: "g-1" } : {}),
+    };
+    return makeAnalysis({
+      findings: [a, b],
+      guided: [offer],
+      verdict: { result: "no-go", openBlockers: ["a", "b"], byCategory: {} },
+      ranking: [
+        { findingId: "a", rank: 1, reason: "r" },
+        { findingId: "b", rank: 2, reason: "r" },
+      ],
+    });
+  };
+  const suggestion = makePatch("g-1", "a", {
+    reason:
+      "Suggested: Use the address you typed for this link. (https://www.example.com/p) Check it before applying.",
+    risk: "medium",
+    preview: {
+      before: 'href="https://staging.example.com/p"',
+      after: 'href="https://www.example.com/p"',
+    },
+  });
+
+  it("shows the button only when something can be suggested, and says how many findings it covers", async () => {
+    const none = mount(fake(makeAnalysis()).api);
+    await waitFor(() => none.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(none, "Auto fixes")).toHaveLength(0);
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(root, "Auto fixes")).toHaveLength(1);
+  });
+
+  it("asks the server once, applies nothing, and reports how many were suggested and how many are left", async () => {
+    autoAnswer = {
+      proposed: [suggestion],
+      skipped: [
+        {
+          findingId: "b",
+          ruleId: "TOK-001",
+          reason: "There is no safe default for this one: a person has to type the value.",
+        },
+      ],
+    };
+    const f = fake(scenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(root, "Auto fixes")[0]!.click();
+    const note = await waitFor(
+      () => root.querySelector("p.notice") as HTMLElement | null,
+      "the notice",
+    );
+    expect(f.calls.filter((c) => c[0] === "autoFixes")).toHaveLength(1);
+    expect(f.calls.some((c) => c[0] === "apply")).toBe(false);
+    expect(note.textContent).toMatch(/1 suggested/i);
+    expect(note.textContent).toMatch(/1 .*left for you/i);
+  });
+
+  it("a row with a suggestion shows it as a previewed fix with Fix, and still lets the person use their own value", async () => {
+    const f = fake(scenario(true), [suggestion]);
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='a']") as HTMLElement;
+    expect(row.textContent).toContain('href="https://www.example.com/p"');
+    expect(row.textContent).toMatch(/medium risk/);
+    expect(buttons(row, "Use my own value")).toHaveLength(1);
+    expect(buttons(row, "Fix with your value")).toHaveLength(0);
+    buttons(row, "Fix")
+      .find((b) => b.textContent === "Fix")!
+      .click();
+    await waitFor(() => f.calls.some((c) => c[0] === "apply"), "apply");
+    expect(f.calls.find((c) => c[0] === "apply")).toEqual(["apply", ["g-1"]]);
+  });
+});
+
+describe("the AI rundown", () => {
+  const withRundown = (text: string) =>
+    makeAnalysis({
+      summary: {
+        headline: "2 blockers must be fixed or marked OK before this email can go.",
+        points: [],
+        notes: [],
+      },
+      rundown: { text, source: "llm" },
+    });
+
+  it("shows the rundown under the summary, labeled AI-suggested, with a reminder it is not the verdict", async () => {
+    const root = mount(fake(withRundown("Fix the staging link first, then the alt text.")).api);
+    const box = await waitFor(
+      () => root.querySelector(".rundown") as HTMLElement | null,
+      "the rundown",
+    );
+    expect(box.textContent).toContain("Fix the staging link first, then the alt text.");
+    expect(box.textContent).toMatch(/AI-suggested/);
+    expect(box.textContent).toMatch(
+      /does not (change|affect) the verdict|not part of the verdict/i,
+    );
+  });
+
+  it("is absent when there is none", async () => {
+    const root = mount(
+      fake(
+        makeAnalysis({
+          summary: { headline: "No blockers remain, so this email can go.", points: [], notes: [] },
+        }),
+      ).api,
+    );
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelector(".rundown")).toBeNull();
+  });
+
+  it("renders markup in the text as plain words", async () => {
+    const root = mount(fake(withRundown("Fix <img src=x onerror=alert(1)> now")).api);
+    const box = await waitFor(
+      () => root.querySelector(".rundown") as HTMLElement | null,
+      "the rundown",
+    );
+    expect(box.querySelector("img")).toBeNull();
+    expect(box.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+});
+
+describe("the platform picker", () => {
+  const change = (el: Element, value: string): void => {
+    (el as HTMLSelectElement).value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  it("is a fixed, disabled label while SFMC is the only platform, and nothing about it is sent", async () => {
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    await flush(60);
+    const select = root.querySelector("#profile") as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({ html: "<p>x</p>" });
+  });
+
+  it("lists every platform when there are several, starts on the default, and sends the chosen one", async () => {
+    profileList = [
+      { id: "generic", isDefault: false },
+      { id: "sfmc", isDefault: true },
+    ];
+    const f = fake(makeAnalysis());
+    const root = mount(f.api, "");
+    const select = await waitFor(() => {
+      const el = root.querySelector("#profile") as HTMLSelectElement | null;
+      return el && !el.disabled ? el : null;
+    }, "the picker");
+    expect([...select.options].map((o) => o.value)).toEqual(["generic", "sfmc"]);
+    expect(select.value).toBe("sfmc");
+    change(select, "generic");
+    type(root.querySelector("#html")!, "<p>x</p>");
+    await flush();
+    (root.querySelector("#analyze") as HTMLButtonElement).click();
+    await waitFor(() => f.calls.some((c) => c[0] === "create"), "create call");
+    expect(f.calls.find((c) => c[0] === "create")![1]).toEqual({
+      html: "<p>x</p>",
+      profile: "generic",
+    });
+  });
+
+  it("shows which platform an analysis used", async () => {
+    const root = mount(
+      fake(
+        makeAnalysis({
+          input: { html: "<p>x</p>", profile: "generic", llmEnabled: false },
+        }),
+      ).api,
+    );
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(root.textContent).toContain("Platform: generic");
   });
 });

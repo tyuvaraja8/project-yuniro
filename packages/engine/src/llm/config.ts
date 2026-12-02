@@ -65,6 +65,14 @@ const HostedDemoSchema = z
     timeoutMs: z.number().int().min(1000).max(120000).default(30000),
     /** How long each model gets before the next one is asked. */
     modelTimeoutMs: z.number().int().min(2000).max(60000).default(10000),
+    /**
+     * What the model is asked to do. `rundown` (the default) sends only the findings, so the request is
+     * tiny. `review` and `explain` send the whole sample and are much slower on free models.
+     */
+    tasks: z
+      .array(z.enum(["rundown", "review", "explain"]))
+      .min(1)
+      .default(["rundown"]),
     /** Log a 400-character preview of each model reply (synthetic samples only), for debugging. */
     logReplies: z.boolean().default(false),
   })
@@ -84,6 +92,7 @@ const HostedDemoSchema = z
     timeoutMs: h.timeoutMs,
     modelTimeoutMs: h.modelTimeoutMs,
     logReplies: h.logReplies,
+    tasks: [...new Set(h.tasks)],
     models: [...new Set(h.models ?? (h.model ? [h.model] : []))],
   }));
 
