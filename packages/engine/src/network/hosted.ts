@@ -35,6 +35,31 @@ export interface HostedDemoOptions {
 }
 
 const MAX_REPLY_CHARS = 200_000;
+const DEFAULT_RETRY_MS = 2000;
+const MAX_RETRY_MS = 8000;
+
+/** How long to wait before the one retry: the server's `Retry-After` seconds, within sane limits. */
+function retryDelayMs(header: string | null): number {
+  const seconds = header === null ? NaN : Number(header);
+  if (!Number.isFinite(seconds) || seconds < 0) return DEFAULT_RETRY_MS;
+  return Math.min(seconds * 1000, MAX_RETRY_MS);
+}
+
+/** Wait, but stop at once (with an error) if the caller gives up. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("The demo model call was cancelled."));
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error("The demo model call was cancelled."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryProvider {
   const { config, gate } = options;
@@ -50,10 +75,9 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
   const url = `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const doFetch = options.fetchImpl ?? fetch;
 
-  async function ask(messages: ChatMessage[], signal: AbortSignal): Promise<string> {
-    let response: Response;
+  const post = async (messages: ChatMessage[], signal: AbortSignal): Promise<Response> => {
     try {
-      response = await doFetch(url, {
+      return await doFetch(url, {
         method: "POST",
         redirect: "error", // a reply may never send the key or the content somewhere else
         signal,
@@ -65,6 +89,16 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
       });
     } catch {
       throw new Error("The demo model call failed (no connection).");
+    }
+  };
+
+  async function ask(messages: ChatMessage[], signal: AbortSignal): Promise<string> {
+    let response = await post(messages, signal);
+    if (response.status === 429) {
+      // Free models are throttled. Wait as long as the server asks (at most a few seconds) and try
+      // once more; a second refusal is final, so a busy model can never make this loop.
+      await pause(retryDelayMs(response.headers.get("retry-after")), signal);
+      response = await post(messages, signal);
     }
     if (!response.ok) {
       // only the number is kept, so a caller can log it; the reply body is never read or passed on
