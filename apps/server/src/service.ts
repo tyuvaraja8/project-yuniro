@@ -384,6 +384,16 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
 
   async function pipeline(id: string, startedAt: number): Promise<void> {
     let current: StageName = "parse";
+    // A queue may hand the same job over twice. Only the first start runs; the check and the claim
+    // happen under the lock, so two starts can not both get through.
+    const claimed = await withLock(id, async () => {
+      const s = await load(id);
+      if (s.stages.parse.state !== "pending") return false;
+      s.stages.parse = { state: "running" };
+      await storage.save(s);
+      return true;
+    }).catch(() => false);
+    if (!claimed) return;
     try {
       const t0 = now();
       await setStage(id, "parse", { state: "running" });
@@ -631,21 +641,29 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
       running.add(id);
       log({ event: "analysis_created", id });
       // the queue decides when it runs; a queue that refuses the job must not leave it "running" forever
-      const done = queue
-        .enqueue(() => pipeline(id, startedAt))
-        .catch(async () => {
-          log({ event: "queue_failed", id });
-          await withLock(id, async () => {
-            const s = await load(id);
-            s.stages.parse = { state: "failed" };
-            s.complete = true;
-            await storage.save(s);
-          }).catch(() => undefined);
-          await emit(id, { type: "complete", data: { elapsedMs: now() - startedAt } }).catch(
-            () => undefined,
-          );
-          running.delete(id);
-        });
+      let queued: Promise<void>;
+      try {
+        queued = queue.enqueue(() => pipeline(id, startedAt));
+      } catch (e) {
+        queued = Promise.reject(e); // a queue that throws at once is a queue that refused
+      }
+      const done = queued.catch(async () => {
+        log({ event: "queue_failed", id });
+        // only if the analysis did not already finish: a lost acknowledgement must not undo a result
+        const unfinished = await withLock(id, async () => {
+          const s = await load(id);
+          if (s.complete) return false;
+          s.stages.parse = { state: "failed" };
+          s.complete = true;
+          await storage.save(s);
+          return true;
+        }).catch(() => false);
+        if (!unfinished) return;
+        await emit(id, { type: "complete", data: { elapsedMs: now() - startedAt } }).catch(
+          () => undefined,
+        );
+        running.delete(id);
+      });
       return { id, done };
     },
 
@@ -801,6 +819,21 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           }
           const existing = patches.find((x) => x.id === p.id);
           if (existing?.state === "applied") continue;
+          if (existing && existing.state !== "proposed") {
+            // the person dismissed it (or it went stale): Auto fixes does not bring it back
+            left(p, "You dismissed this suggestion, so it is left for you.");
+            continue;
+          }
+          const clash = patches.find(
+            (x) => x.state === "proposed" && x.id !== p.id && x.start < p.end && p.start < x.end,
+          );
+          if (clash) {
+            left(
+              p,
+              "Another fix that is already waiting touches the same text. Apply or dismiss that one first.",
+            );
+            continue;
+          }
           patches = existing ? patches.map((x) => (x.id === p.id ? p : x)) : [...patches, p];
           proposed.push(p);
         }

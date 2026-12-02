@@ -366,3 +366,84 @@ describe("the completion hook", () => {
 });
 
 void sfmcProfile;
+
+describe("review fixes: the queue can not run a job twice or clobber a finished analysis", () => {
+  it("a queue that delivers the job twice still runs the pipeline and the hook once", async () => {
+    const calls: unknown[] = [];
+    const service = make({
+      onComplete: (s: unknown) => void calls.push(s),
+      queue: {
+        enqueue: async (job: () => Promise<void>) => {
+          await job();
+          await job(); // a retrying queue
+        },
+      } satisfies JobQueue,
+    });
+    const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+    await done;
+    expect(calls).toHaveLength(1);
+    const events = await service.events(id, 0);
+    expect(events.filter((e) => e.event.type === "complete")).toHaveLength(1);
+  });
+
+  it("a queue that reports failure after the job already finished leaves the finished analysis alone", async () => {
+    const service = make({
+      queue: {
+        enqueue: async (job: () => Promise<void>) => {
+          await job();
+          throw new Error("ack lost");
+        },
+      } satisfies JobQueue,
+    });
+    const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+    await expect(done).resolves.toBeUndefined();
+    const a = await service.get(id);
+    expect(a.stages.parse.state).toBe("done");
+    expect(a.stages.verdict.state).toBe("done");
+    const events = await service.events(id, 0);
+    expect(events.filter((e) => e.event.type === "complete")).toHaveLength(1);
+  });
+
+  it("a queue that throws at once marks the analysis failed and does not leave it running", async () => {
+    const service = make({
+      queue: {
+        enqueue: () => {
+          throw new Error("no queue");
+        },
+      } satisfies JobQueue,
+    });
+    const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+    await expect(done).resolves.toBeUndefined();
+    expect(Object.values((await service.get(id)).stages).some((s) => s.state === "failed")).toBe(
+      true,
+    );
+    expect(service.isRunning(id)).toBe(false);
+  });
+});
+
+describe("review fixes: the drop folder can not be a project folder or a device name", () => {
+  it.each([
+    "config",
+    "src",
+    ".git",
+    "node_modules",
+    "apps",
+    "packages",
+    "docs",
+    "CON",
+    "nul",
+    "COM1",
+    "lpt2",
+    ".hidden",
+  ])("refuses %s", async (name) => {
+    const root = await mkdtemp(join(tmpdir(), "yuniro-drop-"));
+    temps.push(root);
+    await cp(join(repo, "config"), join(root, "config"), { recursive: true });
+    const app = JSON.parse(await readFile(join(root, "config", "app.json"), "utf8"));
+    app.hooks = { dropFolder: name };
+    await writeFile(join(root, "config", "app.json"), JSON.stringify(app));
+    await expect(
+      startServer({ root, log: () => undefined, overrides: { server: { port: 0 } } }),
+    ).rejects.toThrow(/hooks|dropFolder|folder/i);
+  });
+});

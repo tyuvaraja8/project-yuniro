@@ -215,3 +215,49 @@ describe("buildAutoFixes", () => {
     expect(JSON.stringify(run().fixes)).toBe(JSON.stringify(run().fixes));
   });
 });
+
+describe("review fixes: safer suggestions", () => {
+  it("never sends an unsubscribe, preferences or view-online link to the home page", () => {
+    for (const text of [
+      "Unsubscribe",
+      "Manage preferences",
+      "View in browser",
+      "Update your email preferences",
+      "Privacy policy",
+    ]) {
+      expect(suggest(page(`<a href="#">${text}</a>`), "LINK-003"), text).toBeUndefined();
+    }
+    expect(suggest(page('<a href="#">Shop the sale</a>'), "LINK-003")).toBe(
+      "https://www.example.com/",
+    );
+  });
+
+  it("uses the greeting fallback only for first-name tokens, not for a bare 'name'", () => {
+    expect(suggest(page("<p>Hi %%FirstName%%</p>"), "TOK-001")).toBe("there");
+    expect(suggest(page("<p>Hi %%first_name%%</p>"), "TOK-001")).toBe("there");
+    expect(suggest(page("<p>Your %%name%% order</p>"), "TOK-001")).toBeUndefined();
+    expect(suggest(page("<p>Dear %%LastName%%</p>"), "TOK-001")).toBeUndefined();
+  });
+
+  it("does not describe an image from a hash-like file name", () => {
+    const img = (name: string) =>
+      `<img src="https://www.example.com/img/${name}" width="600" height="300">`;
+    expect(suggest(page(img("deadbeef.png")), "IMG-001")).toBeUndefined();
+    expect(suggest(page(img("0a1b2c3d4e5f.jpg")), "IMG-001")).toBeUndefined();
+    expect(suggest(page(img("cafe-menu.png")), "IMG-001")).toBe("Cafe menu");
+  });
+
+  it("drops the staging label instead of inventing a www host, and keeps entities as the page wrote them", () => {
+    expect(suggest(page('<a href="https://staging.example.com/p">Shop</a>'), "LINK-005")).toBe(
+      "https://www.example.com/p",
+    );
+    expect(suggest(page('<a href="https://dev.shop.example.com/p">Shop</a>'), "LINK-005")).toBe(
+      "https://shop.example.com/p",
+    );
+    const html = page('<a href="https://qa.example.com/p?a=1&amp;b=2">Shop</a>');
+    const report = analyze({ html, brand, links: [] });
+    const fixes = buildAutoFixes(parse(html, sfmcProfile), report.findings, ctx());
+    const patch = fixes.patches.find((p) => p.replacement.startsWith("href="));
+    expect(patch?.replacement).toBe('href="https://www.example.com/p?a=1&amp;b=2"');
+  });
+});

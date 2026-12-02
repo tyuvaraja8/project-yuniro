@@ -740,3 +740,58 @@ describe("Auto fixes over HTTP", () => {
     ).toBe(404);
   });
 });
+
+describe("review fixes: Auto fixes respects what the person decided", () => {
+  const page =
+    '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+    '<p><a href="https://staging.example.com/p">Shop</a></p>' +
+    '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+  const svc = () =>
+    createAnalysisService({
+      storage: createMemoryStorage({ ttlMs: 60_000 }),
+      checker: createOffChecker(),
+      brand: BrandConfigSchema.parse({ brand: "b", ownDomains: ["example.com"] }),
+    });
+  const started = async (html: string) => {
+    const service = svc();
+    const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+    await done;
+    return { service, id };
+  };
+
+  it("does not bring back a suggestion the person dismissed", async () => {
+    const { service, id } = await started(page);
+    const first = await service.autoFixes(id);
+    const target = first.proposed.find((p) => p.replacement.startsWith("href="))!;
+    await service.dismissPatch(id, target.id);
+    const again = await service.autoFixes(id);
+    expect(again.proposed.map((p) => p.id)).not.toContain(target.id);
+    expect(
+      again.skipped.some((s) => s.findingId === target.findingId && /dismiss/i.test(s.reason)),
+    ).toBe(true);
+    const state = (await service.listPatches(id)).find((p) => p.id === target.id)?.state;
+    expect(state).toBe("dismissed");
+  });
+
+  it("does not suggest an edit that overlaps a fix already waiting on the same text", async () => {
+    const { service, id } = await started(
+      page.replace('href="https://staging', 'href=" https://staging'),
+    );
+    const before = await service.listPatches(id, "proposed");
+    expect(before.length).toBeGreaterThan(0); // the ordinary 'stray space' fix inside the same link
+    await service.autoFixes(id);
+    const waiting = await service.listPatches(id, "proposed");
+    for (const a of waiting) {
+      for (const b of waiting) {
+        if (a.id !== b.id)
+          expect(a.end <= b.start || b.end <= a.start, `${a.id} vs ${b.id}`).toBe(true);
+      }
+    }
+    // applying everything that waits works with no conflict
+    const out = await service.applyPatches(
+      id,
+      waiting.map((p) => p.id),
+    );
+    expect(out.rejected).toEqual([]);
+  });
+});

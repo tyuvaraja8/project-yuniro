@@ -64,7 +64,7 @@ const lastSegment = (path: string): string => {
 };
 
 const BUILTIN_FALLBACKS: ReadonlyArray<[RegExp, string]> = [
-  [/^(first[_ ]?name|fname|given[_ ]?name|name|subscriber[_ ]?first[_ ]?name)$/i, "there"],
+  [/^(first[_ ]?name|fname|given[_ ]?name|subscriber[_ ]?first[_ ]?name)$/i, "there"],
 ];
 
 function linkOf(doc: ParsedDocument, f: Finding) {
@@ -82,10 +82,18 @@ function stagingToWww(
   if (!m) return undefined;
   const labels = (m[1] as string).split(":")[0]!.toLowerCase().split(".");
   if (labels.length < 3 || !profile.stagingLabels.includes(labels[0] as string)) return undefined;
-  return `https://www.${labels.slice(1).join(".")}${m[2] ?? ""}`;
+  const rest = labels.slice(1).join(".");
+  // drop the staging label; a bare domain gets www in front, a deeper name keeps the name it had
+  return `https://${isApexHost(rest) ? "www." : ""}${rest}${m[2] ?? ""}`;
 }
 
-function homePageOf(brand: BrandConfig): string | undefined {
+/** Links whose job is not "go to the shop": a home page would look like a fix and be wrong. */
+const UTILITY_LINK =
+  /unsubscribe|opt[- ]?out|preference|manage|view\b.*\b(browser|online|email|web)|forward|privacy|terms|contact|help|support/i;
+
+function homePageOf(doc: ParsedDocument, f: Finding, brand: BrandConfig): string | undefined {
+  const link = doc.links.find((l) => within(l.href, f.span));
+  if (link && UTILITY_LINK.test(link.text)) return undefined;
   const own = brand.ownDomains[0]?.trim().toLowerCase();
   if (!own || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(own)) return undefined;
   return isApexHost(own) ? `https://www.${own}/` : `https://${own}/`;
@@ -96,7 +104,9 @@ function altFromImage(doc: ParsedDocument, f: Finding): string | undefined {
   const src = img?.src?.value;
   if (!src) return undefined;
   const words = wordsOf(lastSegment(src));
-  return words.length === 0 ? undefined : cap(words.join(" "));
+  // a name made only of hex-looking pieces (deadbeef, 0a1b2c) describes nothing
+  const meaningful = words.some((w) => w.length >= 3 && !/^[a-f]+$/.test(w));
+  return words.length === 0 || !meaningful ? undefined : cap(words.join(" "));
 }
 
 function linkTextFromAddress(doc: ParsedDocument, f: Finding): string | undefined {
@@ -150,7 +160,7 @@ export function suggestValue(
     case "LINK-005":
       return stagingToWww(doc, finding, ctx.profile);
     case "LINK-003":
-      return homePageOf(ctx.brand);
+      return homePageOf(doc, finding, ctx.brand);
     case "IMG-001":
     case "IMG-002":
       return altFromImage(doc, finding);
