@@ -77,6 +77,21 @@ export interface HostedDemoOptions {
 }
 
 const MAX_REPLY_CHARS = 200_000;
+/** The answer is a short JSON list; reasoning tokens count too, so this leaves room for both. */
+const MAX_TOKENS = 2048;
+
+/**
+ * Every free model on the demo list is a reasoning model, which thinks before it answers. Ask for
+ * low effort and keep the thinking out of the reply, so a short task fits a short time budget.
+ */
+const requestBody = (model: string, messages: ChatMessage[]): string =>
+  JSON.stringify({
+    model,
+    temperature: 0,
+    max_tokens: MAX_TOKENS,
+    reasoning: { effort: "low", exclude: true },
+    messages,
+  });
 const DEFAULT_MODEL_MS = 10_000;
 const DEFAULT_RETRY_MS = 2000;
 const MAX_RETRY_MS = 8000;
@@ -135,7 +150,7 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
           "content-type": "application/json",
           authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model, temperature: 0, messages }),
+        body: requestBody(model, messages),
       });
     } catch {
       throw failure("no-connection", "The demo model call failed (no connection).");
@@ -283,4 +298,107 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
       return found;
     },
   };
+}
+
+// ---- probe: time each model on a trivial prompt, so a slow or dead one can be told apart ----
+
+export interface ProbeOptions {
+  baseUrl: string;
+  models: readonly string[];
+  apiKey: string;
+  /** Per model (default 60 s: long enough to see how slow a model really is). */
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ProbeResult {
+  model: string;
+  ok: boolean;
+  /** Milliseconds from sending the request to the end of the reply (or to giving up). */
+  ms: number;
+  status?: number;
+  reason?: HostedFailure;
+  finish?: string;
+  /** Tokens the model wrote (including any thinking), when it said. */
+  tokens?: number;
+  /** The model sent thinking but no answer. */
+  thought?: boolean;
+  preview?: string;
+}
+
+const PROBE_PROMPT = "Reply with exactly one word: OK";
+const KEY_PATTERN = /^[!-~]{8,}$/;
+
+/**
+ * One trivial request per model, in order, with a generous time limit. It sends no email content
+ * (only a fixed one-line prompt), so it needs no demo gate. It is the quickest way to learn which
+ * models answer at all and how long they take.
+ */
+export async function probeHostedModels(options: ProbeOptions): Promise<ProbeResult[]> {
+  if (!KEY_PATTERN.test(options.apiKey)) {
+    throw new Error("The probe needs a valid key in the OPENROUTER_API_KEY environment variable.");
+  }
+  const url = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const doFetch = options.fetchImpl ?? fetch;
+  const results: ProbeResult[] = [];
+  for (const model of options.models) {
+    const signal = AbortSignal.timeout(options.timeoutMs ?? 60_000);
+    const started = Date.now();
+    const done = (r: Omit<ProbeResult, "model" | "ms">): void => {
+      results.push({ model, ms: Date.now() - started, ...r });
+    };
+    let response: Response;
+    try {
+      response = await doFetch(url, {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${options.apiKey}` },
+        body: requestBody(model, [{ role: "user", content: PROBE_PROMPT }]),
+      });
+    } catch {
+      done({ ok: false, reason: signal.aborted ? "timeout" : "no-connection" });
+      continue;
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      done({ ok: false, status: response.status, reason: "status" });
+      continue;
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      done({ ok: false, reason: signal.aborted ? "timeout" : "no-connection" });
+      continue;
+    }
+    try {
+      const body = JSON.parse(text) as {
+        choices?: Array<{
+          finish_reason?: unknown;
+          message?: { content?: unknown; reasoning?: unknown };
+        }>;
+        usage?: { completion_tokens?: unknown };
+      };
+      const choice = body.choices?.[0];
+      const content = choice?.message?.content;
+      const finish =
+        typeof choice?.finish_reason === "string" ? choice.finish_reason.slice(0, 40) : undefined;
+      const tokens = body.usage?.completion_tokens;
+      const extra = {
+        ...(finish !== undefined ? { finish } : {}),
+        ...(typeof tokens === "number" ? { tokens } : {}),
+      };
+      if (typeof content === "string" && content.trim() !== "") {
+        done({ ok: true, preview: content.trim().slice(0, 60), ...extra });
+      } else {
+        const thought =
+          typeof choice?.message?.reasoning === "string" && choice.message.reasoning !== "";
+        done({ ok: false, reason: "bad-reply", thought, ...extra });
+      }
+    } catch {
+      done({ ok: false, reason: "bad-reply" });
+    }
+  }
+  return results;
 }

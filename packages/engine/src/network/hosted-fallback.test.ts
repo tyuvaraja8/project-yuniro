@@ -319,3 +319,27 @@ describe("why an attempt failed, and what the model sent back", () => {
     expect(replies[0]!.preview).toMatch(/no text/i);
   });
 });
+
+describe("the request asks reasoning models to keep their thinking short", () => {
+  it("sends a low reasoning effort with the thinking hidden, and a cap on the answer", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    server = createServer((req, res) => {
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        bodies.push(JSON.parse(data));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(good);
+      });
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    await make(baseUrl, ["a/one:free"]).review(sample, { signal: signal() });
+    expect(bodies[0]).toMatchObject({
+      model: "a/one:free",
+      temperature: 0,
+      max_tokens: 2048,
+      reasoning: { effort: "low", exclude: true },
+    });
+  });
+});

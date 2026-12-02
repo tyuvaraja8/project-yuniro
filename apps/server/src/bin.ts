@@ -21,6 +21,7 @@ if (problem) fail(problem);
 
 const options = new Map<string, string>();
 let liveWeb = false;
+let probe = false;
 const positional: string[] = [];
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
@@ -32,9 +33,11 @@ for (let i = 0; i < args.length; i++) {
     i += 1;
   } else if (a === "--live-web") {
     liveWeb = true;
+  } else if (a === "--probe") {
+    probe = true;
   } else if (a.startsWith("--")) {
     fail(
-      `unknown option ${a}. The options are --app-config <file>, --models-config <file>, --web-dir <folder> and --live-web.`,
+      `unknown option ${a}. The options are --app-config <file>, --models-config <file>, --web-dir <folder>, --live-web and --probe.`,
     );
   } else {
     positional.push(a);
@@ -48,6 +51,19 @@ const modelsConfig = options.get("--models-config");
 const webDir =
   options.get("--web-dir") ??
   (existsSync(join(root, "web", "index.html")) ? join(root, "web") : undefined);
+
+if (probe) {
+  // time each demo model on a one-word question, print the result and exit (no server starts)
+  const { runProbe } = await import("./probe.js");
+  const { isAbsolute, join: joinPath } = await import("node:path");
+  const file = modelsConfig ?? joinPath("config", "models.demo.json");
+  const code = await runProbe({
+    modelsFile: isAbsolute(file) ? file : joinPath(root, file),
+    env: process.env,
+    write: (line) => void process.stdout.write(line + "\n"),
+  });
+  process.exit(code);
+}
 
 try {
   const { startServer } = await import("./main.js");

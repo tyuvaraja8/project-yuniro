@@ -262,3 +262,9 @@ Owner request: a manual way to remove blockers and AI notes even when the AI is 
 - **More typed fixes:** vague link text (A11Y-002, type what the link should say), small text (A11Y-005 when it is a pixel font size, type a number; contrast findings still have none), suspicious, mismatched, redirecting and not-found links (LINK-007/008/010/011, type a web address) and leftover placeholder text in the page (TXT-001, type your wording). Still without a typed fix: preheader problems (PRE-001, the preheader is not HTML and would need its own form like the subject), contrast, heading order, layout-table role, spam signals, missing postal address and clipping size.
 
 - **Fourth demo model added (2026-12-02):** `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` is last in the list. The overall stage limit (`timeoutMs`) is now 60 s so four 10 s tries, plus the one polite retry on the last model, fit.
+
+## My call, Phase 2 demo models, round three (2026-12-02; confirm or overrule)
+- **Why the demo timed out:** all four nemotron models and `openrouter/free` are reasoning models (they think before they answer), and the request set no limit on thinking. The request now asks for `reasoning: { effort: "low", exclude: true }` and `max_tokens: 2048`, so a short task can fit a short budget. This is a reasoned fix, not yet confirmed by a live call.
+- **`openrouter/free`** (the free router) is the fifth and last model. Overall stage limit is 75 s (five 10 s tries, plus the one polite retry on the last).
+- **`npm run demo:probe`** asks each model one fixed question and prints time and outcome. It sends no email content and prints no key; it exists so slow or dead models can be told apart from a bug without guessing.
+- **Hard stop agreed with the owner:** one more live attempt; if it fails, the demo falls back to a labeled recorded answer and work moves to Phase 3 (`docs/phase3-outline.md`).
