@@ -210,6 +210,8 @@ export const GuidedOfferSchema = z.object({
   kind: z.enum(["url", "alt", "subject", "fallback", "text", "linktext", "size"]),
   label: z.string(),
   hint: z.string(),
+  /** Id of a proposed (not applied) fix for this finding, when one exists (typed or suggested). */
+  proposed: z.string().optional(),
 });
 export type GuidedOfferShape = z.infer<typeof GuidedOfferSchema>;
 

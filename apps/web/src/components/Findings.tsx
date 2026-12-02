@@ -147,7 +147,10 @@ function FindingRow({
   const [previewing, setPreviewing] = useState(false);
   const [guiding, setGuiding] = useState(false);
   const offer = actions.offers.find((o) => o.findingId === finding.id);
-  const fixes = proposedFor(finding, patches);
+  const suggested = offer?.proposed
+    ? patches.find((p) => p.id === offer.proposed && p.state === "proposed")
+    : undefined;
+  const fixes = [...proposedFor(finding, patches), ...(suggested ? [suggested] : [])];
   const ai = fixes.some((p) => p.origin === "llm");
 
   return (
@@ -198,9 +201,13 @@ function FindingRow({
             Apply AI-suggested fix
           </button>
         )}
-        {offer && !guiding && fixes.length === 0 && (
+        {offer && !guiding && (fixes.length === 0 || suggested !== undefined) && (
           <button type="button" disabled={actions.busy} onClick={() => setGuiding(true)}>
-            {offer.kind === "text" ? "Edit this text" : "Fix with your value"}
+            {suggested
+              ? "Use my own value"
+              : offer.kind === "text"
+                ? "Edit this text"
+                : "Fix with your value"}
           </button>
         )}
         {fixes.length === 0 && !offer && finding.severity !== "info" && (

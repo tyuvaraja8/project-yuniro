@@ -44,6 +44,12 @@ export interface DemoSample {
   preheader?: string;
 }
 
+/** What the Auto fixes button got back: edits proposed (not applied), and what it left for a person. */
+export interface AutoFixOutcome {
+  proposed: PatchView[];
+  skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+}
+
 export interface CreateInput {
   html: string;
   brand?: string;
@@ -110,6 +116,8 @@ export interface Api {
   guidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
   /** Replace the subject line (recorded; the checks run again). */
   changeSubject(id: string, value: string): Promise<{ verdict: Verdict }>;
+  /** Propose a suggested value for every finding that has one (nothing is applied). */
+  autoFixes(id: string): Promise<AutoFixOutcome>;
   sample(): Promise<Sample>;
   stream: OpenStream;
   streamUrl(id: string): string;
@@ -157,6 +165,7 @@ export function createApi(env: ApiEnv): Api {
     health: () => call("/api/health"),
     brands: () => call("/api/brands"),
     demoSamples: () => call("/api/demo-samples"),
+    autoFixes: (id) => call(`/api/analyses/${id}/auto-fixes`, { method: "POST" }, {}),
     changeSubject: (id, value) => call(`/api/analyses/${id}/subject`, { method: "PUT" }, { value }),
     guidedFix: (id, findingId, value) =>
       call(

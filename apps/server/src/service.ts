@@ -4,6 +4,7 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  buildAutoFixes,
   buildGuidedPatch,
   guidedKindOf,
   guidedOffers,
@@ -110,11 +111,18 @@ export interface AnalysisService {
   proposeGuidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
   /** Replace the subject line with a typed one; recorded, and the checks run again. */
   changeSubject(id: string, value: string): Promise<{ change: InputChange; verdict: Verdict }>;
+  /** Propose a suggested value for every finding that has one (nothing is applied). */
+  autoFixes(id: string): Promise<AutoFixOutcome>;
   exportHtml(id: string): Promise<string>;
   health(): Health;
   listBrands(): BrandInfo[];
   /** Synthetic demo samples to load into the Analyze page; empty unless demo mode is on. */
   listDemoSamples(): DemoSample[];
+}
+
+export interface AutoFixOutcome {
+  proposed: PatchView[];
+  skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
 }
 
 export interface DemoSample {
@@ -208,7 +216,12 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
               ),
             }),
       explanations: s.explanations ?? [],
-      guided: guidedOffers(s.findings),
+      guided: guidedOffers(s.findings).map((o) => {
+        const live = (s.state?.patches ?? []).find(
+          (p) => p.state === "proposed" && p.findingId === o.findingId && p.id.startsWith("g-"),
+        );
+        return live ? { ...o, proposed: live.id } : o;
+      }),
       inputChanges: s.inputChanges ?? [],
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
@@ -561,6 +574,68 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         rerun(s);
         await storage.save(s);
         return { change, verdict: s.verdict as Verdict };
+      }),
+
+    autoFixes: (id) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.complete) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            message: "The check is still running. Wait for it to finish, then use Auto fixes.",
+          });
+        }
+        if (!s.state) throw notFound();
+        const state = s.state;
+        // a finding that already has an ordinary automatic fix keeps it; this is for the others
+        const waiting = new Set(
+          state.patches
+            .filter((p) => p.state === "proposed" && !p.id.startsWith("g-"))
+            .map((p) => p.id),
+        );
+        const candidates = s.findings.filter((f) => !f.patchIds.some((pid) => waiting.has(pid)));
+        const built = buildAutoFixes(parse(state.original, sfmcProfile), candidates, {
+          brand: brandOf(s),
+          profile: sfmcProfile,
+          ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
+        });
+        let patches = [...state.patches];
+        const proposed: Patch[] = [];
+        const skipped = [...built.skipped];
+        const left = (p: Patch, reason: string): void =>
+          void skipped.push({
+            findingId: p.findingId,
+            ruleId: s.findings.find((f) => f.id === p.findingId)?.ruleId ?? "",
+            reason,
+          });
+        for (const p of built.patches) {
+          if (violatesProtection(p, state.regions)) {
+            left(p, "That part of the email is protected code, so it is left to a person.");
+            continue;
+          }
+          const live = patches.find(
+            (x) => x.state === "proposed" && x.findingId === p.findingId && x.id.startsWith("g-"),
+          );
+          if (live) {
+            // the person's own typed value (or an earlier suggestion) stands
+            if (live.id === p.id) proposed.push(live);
+            else left(p, "A fix you typed is already waiting for this one.");
+            continue;
+          }
+          const existing = patches.find((x) => x.id === p.id);
+          if (existing?.state === "applied") continue;
+          patches = existing ? patches.map((x) => (x.id === p.id ? p : x)) : [...patches, p];
+          proposed.push(p);
+        }
+        s.state = { ...state, patches };
+        await storage.save(s);
+        return {
+          proposed: proposed.map((p) => ({
+            ...p,
+            preview: { before: p.expected, after: p.replacement },
+          })),
+          skipped,
+        };
       }),
 
     proposeGuidedFix: (id, findingId, value) =>

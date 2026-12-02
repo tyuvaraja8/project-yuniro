@@ -380,3 +380,12 @@ td {
 .guided-form input {
   width: 100%;
 }
+
+/* Auto fixes */
+.auto-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}

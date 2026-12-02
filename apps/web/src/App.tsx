@@ -244,6 +244,9 @@ export function App({ api }: { api: Api }) {
     subject: analysis?.input.subject ?? "",
     changeSubject: session.changeSubject,
   };
+  const suggestable = (analysis?.guided ?? []).some(
+    (g) => g.kind !== "subject" && g.kind !== "text",
+  );
 
   const needAnalysis = (
     <p class="empty">
@@ -327,6 +330,21 @@ export function App({ api }: { api: Api }) {
                 )}
                 <Summary analysis={analysis} />
                 <Progress analysis={analysis} {...(health ? { health } : {})} />
+                {suggestable && state.finished && (
+                  <div class="auto-fixes">
+                    <button
+                      type="button"
+                      disabled={state.busy}
+                      onClick={() => void session.autoFixes()}
+                    >
+                      Auto fixes
+                    </button>
+                    <span class="muted">
+                      Fills in a suggested value wherever one can be worked out. Nothing is applied
+                      until you accept it.
+                    </span>
+                  </div>
+                )}
                 <Blockers analysis={analysis} patches={state.patches} actions={actions} />
                 <MarkedOk analysis={analysis} actions={actions} />
                 <Breakdown analysis={analysis} />

@@ -12,6 +12,7 @@ const roots: HTMLElement[] = [];
 afterEach(() => {
   brandList = [{ id: "example-brand", isDefault: true }];
   demoList = [];
+  autoAnswer = { proposed: [], skipped: [] };
   guidedAnswer = () => ({ message: "not set" });
   for (const r of roots.splice(0)) {
     render(null, r);
@@ -32,6 +33,13 @@ interface Fake {
 let guidedAnswer: (value: string) => PatchView | { message: string } = () => ({
   message: "not set",
 });
+let autoAnswer: {
+  proposed: PatchView[];
+  skipped: Array<{ findingId: string; ruleId: string; reason: string }>;
+} = {
+  proposed: [],
+  skipped: [],
+};
 let demoList: Array<{
   id: string;
   title: string;
@@ -87,6 +95,10 @@ function fake(
     health: async () => health,
     brands: async () => brandList,
     demoSamples: async () => demoList,
+    autoFixes: async () => {
+      calls.push(["autoFixes"]);
+      return autoAnswer;
+    },
     changeSubject: async (_id, value) => {
       calls.push(["changeSubject", value]);
       return { verdict: analysis.verdict };
@@ -1077,5 +1089,88 @@ describe("guided fixes: wording per kind", () => {
     await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
     const row = root.querySelector("[data-finding='a']") as HTMLElement;
     expect(buttons(row, "Fix with your value")).toHaveLength(1);
+  });
+});
+
+describe("Auto fixes", () => {
+  const scenario = (withProposal = false) => {
+    const a = makeFinding("a", { message: "Staging link" });
+    const b = makeFinding("b", { message: "Other blocker", ruleId: "TOK-001" });
+    const offer = {
+      findingId: "a",
+      ruleId: "LINK-005",
+      kind: "url" as const,
+      label: "Web address for this link",
+      hint: "Starts with https://www.",
+      ...(withProposal ? { proposed: "g-1" } : {}),
+    };
+    return makeAnalysis({
+      findings: [a, b],
+      guided: [offer],
+      verdict: { result: "no-go", openBlockers: ["a", "b"], byCategory: {} },
+      ranking: [
+        { findingId: "a", rank: 1, reason: "r" },
+        { findingId: "b", rank: 2, reason: "r" },
+      ],
+    });
+  };
+  const suggestion = makePatch("g-1", "a", {
+    reason:
+      "Suggested: Use the address you typed for this link. (https://www.example.com/p) Check it before applying.",
+    risk: "medium",
+    preview: {
+      before: 'href="https://staging.example.com/p"',
+      after: 'href="https://www.example.com/p"',
+    },
+  });
+
+  it("shows the button only when something can be suggested, and says how many findings it covers", async () => {
+    const none = mount(fake(makeAnalysis()).api);
+    await waitFor(() => none.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(none, "Auto fixes")).toHaveLength(0);
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(root, "Auto fixes")).toHaveLength(1);
+  });
+
+  it("asks the server once, applies nothing, and reports how many were suggested and how many are left", async () => {
+    autoAnswer = {
+      proposed: [suggestion],
+      skipped: [
+        {
+          findingId: "b",
+          ruleId: "TOK-001",
+          reason: "There is no safe default for this one: a person has to type the value.",
+        },
+      ],
+    };
+    const f = fake(scenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(root, "Auto fixes")[0]!.click();
+    const note = await waitFor(
+      () => root.querySelector("p.notice") as HTMLElement | null,
+      "the notice",
+    );
+    expect(f.calls.filter((c) => c[0] === "autoFixes")).toHaveLength(1);
+    expect(f.calls.some((c) => c[0] === "apply")).toBe(false);
+    expect(note.textContent).toMatch(/1 suggested/i);
+    expect(note.textContent).toMatch(/1 .*left for you/i);
+  });
+
+  it("a row with a suggestion shows it as a previewed fix with Fix, and still lets the person use their own value", async () => {
+    const f = fake(scenario(true), [suggestion]);
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='a']") as HTMLElement;
+    expect(row.textContent).toContain('href="https://www.example.com/p"');
+    expect(row.textContent).toMatch(/medium risk/);
+    expect(buttons(row, "Use my own value")).toHaveLength(1);
+    expect(buttons(row, "Fix with your value")).toHaveLength(0);
+    buttons(row, "Fix")
+      .find((b) => b.textContent === "Fix")!
+      .click();
+    await waitFor(() => f.calls.some((c) => c[0] === "apply"), "apply");
+    expect(f.calls.find((c) => c[0] === "apply")).toEqual(["apply", ["g-1"]]);
   });
 });
