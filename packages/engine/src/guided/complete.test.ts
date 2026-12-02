@@ -426,10 +426,8 @@ describe("Auto fixes covers the new kinds, and only suggests what is safe", () =
     const kinds = fixes.patches.map((p) => p.replacement);
     expect(kinds.some((r) => r === "#222222")).toBe(true);
     expect(kinds.some((r) => r.startsWith("h2"))).toBe(true);
-    // one footer edit per run (they would land on the same spot); the other waits
-    expect(
-      kinds.filter((r) => r.includes("100 Sample Street") || r.includes("%%unsub_center_url%%")),
-    ).toHaveLength(1);
+    expect(kinds.some((r) => r.includes("100 Sample Street"))).toBe(true);
+    expect(kinds.some((r) => r.includes("%%unsub_center_url%%"))).toBe(true);
     const applied = applyPatches(
       { ...report.state, patches: [...report.state.patches, ...fixes.patches] },
       fixes.patches.map((p) => p.id),
@@ -439,14 +437,13 @@ describe("Auto fixes covers the new kinds, and only suggests what is safe", () =
     expect(after.findings.filter((x) => x.ruleId === "A11Y-003" && x.status === "open")).toEqual(
       [],
     );
-    // one footer edit goes in per run; the other footer finding is still waiting for the next run
     const footers = after.findings.filter(
       (x) => (x.ruleId === "CMP-001" || x.ruleId === "CMP-002") && x.status === "open",
     );
-    expect(footers).toHaveLength(1);
+    expect(footers).toEqual([]);
   });
 
-  it("two footer insertions would land on the same spot, so one is proposed and the other waits with a reason", () => {
+  it("the address and the unsubscribe link touch at the end of the body but do not collide: both go in together", () => {
     const html = page("<p>Hello</p>", "");
     const report = run(html);
     const named = BrandConfigSchema.parse({
@@ -461,12 +458,57 @@ describe("Auto fixes covers the new kinds, and only suggests what is safe", () =
       brand: named,
       profile: sfmcProfile,
     });
-    expect(fixes.patches.filter((p) => p.start === p.end)).toHaveLength(1);
-    expect(fixes.skipped.some((x) => /overlap/i.test(x.reason))).toBe(true);
+    const footer = fixes.patches.filter(
+      (p) => p.replacement.includes("%%unsub") || p.replacement.includes("100 Sample"),
+    );
+    expect(footer).toHaveLength(2);
     const applied = applyPatches(
       { ...report.state, patches: [...report.state.patches, ...fixes.patches] },
       fixes.patches.map((p) => p.id),
     );
     expect(applied.rejected).toEqual([]);
+    expect(applied.state.current).toContain("100 Sample Street, Springfield, ST 12345</p>");
+    expect(applied.state.current).toContain("%%unsub_center_url%%");
+    expect(applied.state.current.endsWith("</body></html>")).toBe(true);
+    const after = analyze({ html, brand: named, links: [] }, { state: applied.state });
+    expect(
+      after.findings.filter(
+        (x) => (x.ruleId === "CMP-001" || x.ruleId === "CMP-002") && x.status === "open",
+      ),
+    ).toEqual([]);
+  });
+
+  it("applied one after the other, in either order, the two footer edits still go in", () => {
+    const html = page("<p>Hello</p>", "");
+    const report = run(html);
+    for (const order of [
+      ["CMP-001", "CMP-002"],
+      ["CMP-002", "CMP-001"],
+    ]) {
+      let state = report.state;
+      for (const rule of order) {
+        const f = analyze({ html, brand, links: [] }, { state }).findings.find(
+          (x) => x.ruleId === rule && x.status === "open",
+        )!;
+        const value =
+          rule === "CMP-001" ? "%%unsub_center_url%%" : "100 Sample Street, Springfield, ST 12345";
+        const built = buildGuidedPatch(
+          parse(state.current, sfmcProfile),
+          f,
+          value,
+          state,
+          sfmcProfile,
+        );
+        expect(built.ok, `${rule} after ${order[0]}`).toBe(true);
+        if (!built.ok) return;
+        const out = applyPatches({ ...state, patches: [...state.patches, built.patch] }, [
+          built.patch.id,
+        ]);
+        expect(out.rejected, `${rule} after ${order[0]}`).toEqual([]);
+        state = out.state;
+      }
+      expect(state.current).toContain("100 Sample Street");
+      expect(state.current).toContain("%%unsub_center_url%%");
+    }
   });
 });

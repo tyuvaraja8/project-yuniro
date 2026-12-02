@@ -305,3 +305,29 @@ export function enclosingOriginalSpan(
   );
   return { start: safeStart, end: safeEnd };
 }
+
+/**
+ * Where an insertion point of the current text sits in the original. Like `currentToOriginal`, plus one
+ * case it can not answer: a point just before text an applied edit kept unchanged as its tail (an
+ * insertion written as "replace the closing tag with a paragraph and the same closing tag"). A new
+ * insertion there belongs at the START of that edit, which touches it without overlapping it.
+ */
+export function insertionPointToOriginal(state: PatchState, offset: number): number | null {
+  const direct = currentToOriginal(state, offset, "start");
+  if (direct !== null) return direct;
+  const ordered = [...state.applied].sort((a, b) => a.start - b.start || a.end - b.end);
+  let shift = 0;
+  for (const e of ordered) {
+    const curStart = e.start + shift;
+    const curEnd = curStart + e.replacement.length;
+    if (curStart < offset && offset < curEnd) {
+      const keptTail =
+        e.expected !== "" &&
+        e.replacement.endsWith(e.expected) &&
+        offset === curEnd - e.expected.length;
+      return keptTail ? e.start : null;
+    }
+    shift += e.replacement.length - (e.end - e.start);
+  }
+  return null;
+}

@@ -488,7 +488,9 @@ describe("Edit this text and the other new typed fixes, through the service", ()
   it("offers 'edit this text' on the AI finding and applies the person's wording, not the AI's", async () => {
     const { service, id } = await run();
     const a = await service.get(id);
-    const offer = a.guided.find((g) => g.kind === "text")!;
+    const offer = a.guided.find(
+      (g) => g.kind === "text" && a.findings.find((f) => f.id === g.findingId)?.source === "llm",
+    )!;
     expect(a.findings.find((f) => f.id === offer.findingId)?.source).toBe("llm");
     const patch = await service.proposeGuidedFix(id, offer.findingId, "Shop the spring collection");
     expect(patch.preview).toEqual({ before: quote, after: "Shop the spring collection" });
@@ -502,7 +504,9 @@ describe("Edit this text and the other new typed fixes, through the service", ()
   it("keeps a proposed edit alive through an unrelated change, instead of marking it stale", async () => {
     const { service, id } = await run();
     const a = await service.get(id);
-    const offer = a.guided.find((g) => g.kind === "text")!;
+    const offer = a.guided.find(
+      (g) => g.kind === "text" && a.findings.find((f) => f.id === g.findingId)?.source === "llm",
+    )!;
     const patch = await service.proposeGuidedFix(id, offer.findingId, "Shop the spring collection");
     const other = a.findings.find((f) => f.source === "rule" && f.status === "open")!;
     await service.setOverride(id, other.id, "Checked by a person");
@@ -515,7 +519,9 @@ describe("Edit this text and the other new typed fixes, through the service", ()
   it("refuses to edit AI-flagged text that sits inside code, with a reason", async () => {
     const { service, id } = await run();
     const a = await service.get(id);
-    const offer = a.guided.find((g) => g.kind === "text")!;
+    const offer = a.guided.find(
+      (g) => g.kind === "text" && a.findings.find((f) => f.id === g.findingId)?.source === "llm",
+    )!;
     await expect(service.proposeGuidedFix(id, offer.findingId, "x")).resolves.toBeDefined(); // plain text is fine
     await expect(
       service.proposeGuidedFix(id, offer.findingId, "Hi %%name%%"),

@@ -10,7 +10,8 @@ import {
   guidedOffers,
   parse,
   sfmcProfile,
-  validateSubject,
+  validateLine,
+  suggestField,
   violatesProtection,
   runAdvisory,
   runExplainer,
@@ -152,6 +153,7 @@ export interface AnalysisService {
   proposeGuidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
   /** Replace the subject line with a typed one; recorded, and the checks run again. */
   changeSubject(id: string, value: string): Promise<{ change: InputChange; verdict: Verdict }>;
+  changePreheader(id: string, value: string): Promise<{ change: InputChange; verdict: Verdict }>;
   /** Propose a suggested value for every finding that has one (nothing is applied). */
   autoFixes(id: string): Promise<AutoFixOutcome>;
   exportHtml(id: string): Promise<string>;
@@ -313,12 +315,37 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const live = (s.state?.patches ?? []).find(
           (p) => p.state === "proposed" && p.findingId === o.findingId && p.id.startsWith("g-"),
         );
-        return live ? { ...o, proposed: live.id } : o;
+        const finding =
+          o.kind === "subject" || o.kind === "preheader"
+            ? s.findings.find((f) => f.id === o.findingId)
+            : undefined;
+        const suggested = finding ? fieldSuggestion(s, finding) : undefined;
+        return {
+          ...o,
+          ...(live ? { proposed: live.id } : {}),
+          ...(suggested !== undefined ? { suggested } : {}),
+        };
       }),
       inputChanges: s.inputChanges ?? [],
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
+
+  /** A suggested subject or preheader (worked out from the text, never the HTML), if the brand still exists. */
+  const fieldSuggestion = (s: Session, finding: Finding): string | undefined => {
+    try {
+      return suggestField(
+        finding,
+        {
+          ...(s.input.subject !== undefined ? { subject: s.input.subject } : {}),
+          ...(s.input.preheader !== undefined ? { preheader: s.input.preheader } : {}),
+        },
+        brandOf(s),
+      );
+    } catch {
+      return undefined;
+    }
+  };
 
   /** Re-check the email in its current form and fold the report into the session. */
   const rerun = (s: Session): Report => {
@@ -382,6 +409,40 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
     } catch {
       log({ event: "hook_failed", id });
     }
+  }
+
+  /** Replace the subject or the preheader with a typed one: recorded, and every check runs again. */
+  function changeField(
+    id: string,
+    field: "subject" | "preheader",
+    value: string,
+  ): Promise<{ change: InputChange; verdict: Verdict }> {
+    return withLock(id, async () => {
+      const s = await load(id);
+      const fail = (message: string): never => {
+        throw new ServiceError(400, { error: "invalid_input", fields: ["value"], message });
+      };
+      if (!s.complete) {
+        fail(`The check is still running. Wait for it to finish, then change the ${field}.`);
+      }
+      const problem = typeof value === "string" ? validateLine(value, field) : "Type a value.";
+      if (problem !== undefined) fail(problem);
+      const after = value.trim();
+      const before = s.input[field] ?? null;
+      if (after === before) fail(`That is already the ${field}.`);
+      const change: InputChange = {
+        field,
+        before,
+        after,
+        at: new Date(now()).toISOString(),
+      };
+      s.input = { ...s.input, [field]: after };
+      delete s.rundown;
+      s.inputChanges = [...(s.inputChanges ?? []), change];
+      rerun(s);
+      await storage.save(s);
+      return { change, verdict: s.verdict as Verdict };
+    });
   }
 
   async function pipeline(id: string, startedAt: number): Promise<void> {
@@ -732,46 +793,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         .map((p) => ({ ...p, preview: { before: p.expected, after: p.replacement } }));
     },
 
-    changeSubject: (id, value) =>
-      withLock(id, async () => {
-        const s = await load(id);
-        if (!s.complete) {
-          throw new ServiceError(400, {
-            error: "invalid_input",
-            fields: ["value"],
-            message: "The check is still running. Wait for it to finish, then change the subject.",
-          });
-        }
-        const problem = validateSubject(value);
-        if (problem !== undefined) {
-          throw new ServiceError(400, {
-            error: "invalid_input",
-            fields: ["value"],
-            message: problem,
-          });
-        }
-        const after = value.trim();
-        const before = s.input.subject ?? null;
-        if (after === before) {
-          throw new ServiceError(400, {
-            error: "invalid_input",
-            fields: ["value"],
-            message: "That is already the subject line.",
-          });
-        }
-        const change: InputChange = {
-          field: "subject",
-          before,
-          after,
-          at: new Date(now()).toISOString(),
-        };
-        s.input = { ...s.input, subject: after };
-        delete s.rundown;
-        s.inputChanges = [...(s.inputChanges ?? []), change];
-        rerun(s);
-        await storage.save(s);
-        return { change, verdict: s.verdict as Verdict };
-      }),
+    changeSubject: (id, value) => changeField(id, "subject", value),
+    changePreheader: (id, value) => changeField(id, "preheader", value),
 
     autoFixes: (id) =>
       withLock(id, async () => {
@@ -878,6 +901,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           finding,
           value,
           s.state,
+          profileOf(s),
         );
         if (!built.ok) {
           throw new ServiceError(400, {

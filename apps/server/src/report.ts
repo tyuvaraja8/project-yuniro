@@ -60,7 +60,7 @@ export function renderReport(a: Analysis): string {
     a.inputChanges
       .map(
         (c) =>
-          `<tr><td>Subject line changed</td><td><pre>${e(c.before ?? "(no subject)")}</pre></td><td><pre>${e(c.after)}</pre></td><td>low</td></tr>`,
+          `<tr><td>${c.field === "preheader" ? "Preheader" : "Subject line"} changed</td><td><pre>${e(c.before ?? "(no subject)")}</pre></td><td><pre>${e(c.after)}</pre></td><td>low</td></tr>`,
       )
       .join("") +
     applied

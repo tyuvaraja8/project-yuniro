@@ -4,7 +4,7 @@ import { looksLikeAddress } from "../checks/compliance.js";
 import { stableId } from "../checks/helpers.js";
 import { isApexHost, isPrivateOrInternalHost, parseHttpUrl } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
-import { currentToOriginal, type PatchState } from "../patch/engine.js";
+import { currentToOriginal, insertionPointToOriginal, type PatchState } from "../patch/engine.js";
 import { sfmcProfile } from "../profiles/sfmc.js";
 import type { PlatformProfile } from "../profiles/types.js";
 import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
@@ -518,7 +518,13 @@ function buildInDoc(
     start = closing;
     end = closing;
     if (kind === "address") {
-      replacement = `<p>${escapeText(typed)}</p>`;
+      // The address replaces the closing tag with itself plus the paragraph, while the unsubscribe link
+      // is a plain insertion at the same point. The two touch but do not overlap, so either can go in
+      // first, or both together; two insertions at one point could not be ordered.
+      const closeEnd = doc.html.indexOf(">", closing);
+      if (closeEnd < 0) return refuse("The closing body tag could not be read safely.");
+      end = closeEnd + 1;
+      replacement = `<p>${escapeText(typed)}</p>${doc.html.slice(closing, end)}`;
       reason = "Add your postal address to the footer.";
     } else {
       replacement = `<p><a href="${escapeAttr(typed)}">Unsubscribe</a></p>`;
@@ -629,8 +635,12 @@ export function buildGuidedPatch(
   const built = buildInDoc(doc, finding, value, profile);
   if (!built.ok || state === undefined || state.applied.length === 0) return built;
 
-  const start = currentToOriginal(state, built.patch.start, "start");
-  const end = currentToOriginal(state, built.patch.end, "end");
+  // an insertion (nothing replaced) may sit just before text an earlier edit kept as its tail
+  const insertion = built.patch.start === built.patch.end;
+  const start = insertion
+    ? insertionPointToOriginal(state, built.patch.start)
+    : currentToOriginal(state, built.patch.start, "start");
+  const end = insertion ? start : currentToOriginal(state, built.patch.end, "end");
   const touched = (a: { start: number; end: number }): boolean =>
     start !== null && end !== null && a.start < end && start < a.end;
   if (
