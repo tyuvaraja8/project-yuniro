@@ -131,7 +131,7 @@ describe("ModelsConfigSchema: hosted demo address, review fixes", () => {
   const demo = (baseUrl: string) => ({
     activeProvider: "hosted-demo",
     allowedProviders: ["hosted-demo"],
-    hostedDemo: { model: "m", acknowledgeEgress: true, baseUrl },
+    hostedDemo: { model: "x/m", acknowledgeEgress: true, baseUrl },
   });
 
   it("outside OpenRouter only literal loopback is allowed: the key never goes to a name that could resolve publicly", () => {
@@ -160,5 +160,73 @@ describe("ModelsConfigSchema: hosted demo address, review fixes", () => {
     expect(parse(demo("https://openrouter.ai:8443/api/v1")).success).toBe(false);
     expect(parse(demo("https://openrouter.ai:443/api/v1")).success).toBe(false);
     expect(parse(demo("https://openrouter.ai/api/v1")).success).toBe(true);
+  });
+});
+
+describe("ModelsConfigSchema: the hosted demo's ordered model list", () => {
+  const cfg = (hosted: Record<string, unknown>) => ({
+    activeProvider: "hosted-demo",
+    allowedProviders: ["hosted-demo"],
+    hostedDemo: { acknowledgeEgress: true, ...hosted },
+  });
+  const models = (hosted: Record<string, unknown>) => {
+    const r = parse(cfg(hosted));
+    return r.success ? r.data.hostedDemo : undefined;
+  };
+
+  it("keeps the models in the order written, with a 10 s budget for each", () => {
+    const h = models({ models: ["nvidia/a:free", "nvidia/b:free", "nvidia/c:free"] });
+    expect(h?.models).toEqual(["nvidia/a:free", "nvidia/b:free", "nvidia/c:free"]);
+    expect(h?.modelTimeoutMs).toBe(10000);
+  });
+
+  it("still accepts a single `model`, as a list of one", () => {
+    expect(models({ model: "nvidia/a:free" })?.models).toEqual(["nvidia/a:free"]);
+  });
+
+  it("drops a model named twice, keeping the first place", () => {
+    expect(models({ models: ["x/a:free", "x/b:free", "x/a:free"] })?.models).toEqual([
+      "x/a:free",
+      "x/b:free",
+    ]);
+  });
+
+  it("needs at least one model, and not both `model` and `models`", () => {
+    expect(parse(cfg({})).success).toBe(false);
+    expect(parse(cfg({ models: [] })).success).toBe(false);
+    expect(parse(cfg({ model: "x/a:free", models: ["x/b:free"] })).success).toBe(false);
+  });
+
+  it("rejects a model name that is not a plain provider/model id, and more than six", () => {
+    for (const bad of [
+      "",
+      "no-slash",
+      "has space/x",
+      "x/y\nz",
+      "x/y?z=1",
+      "../etc/passwd",
+      "http://x/y",
+    ]) {
+      expect(parse(cfg({ models: [bad] })).success, bad).toBe(false);
+    }
+    const seven = Array.from({ length: 7 }, (_, i) => `x/m${i}:free`);
+    expect(parse(cfg({ models: seven })).success).toBe(false);
+  });
+
+  it("bounds the per-model budget", () => {
+    expect(models({ models: ["x/a:free"], modelTimeoutMs: 15000 })?.modelTimeoutMs).toBe(15000);
+    expect(parse(cfg({ models: ["x/a:free"], modelTimeoutMs: 100 })).success).toBe(false);
+    expect(parse(cfg({ models: ["x/a:free"], modelTimeoutMs: 999999 })).success).toBe(false);
+  });
+
+  it("the shipped demo config lists the three nemotron models in the owner's order", () => {
+    const raw = JSON.parse(
+      readFileSync(new URL("../../../../config/models.demo.json", import.meta.url), "utf8"),
+    );
+    expect(ModelsConfigSchema.parse(raw).hostedDemo?.models).toEqual([
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nemotron-3.5-lightning:free",
+    ]);
   });
 });

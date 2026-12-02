@@ -88,7 +88,7 @@ each AMPscript block.
 
 1. Put a free OpenRouter key in `.env` as `OPENROUTER_API_KEY=...` (see `.env.example`; `.env` is
    git-ignored), or set it in the shell: `$env:OPENROUTER_API_KEY = "..."`.
-2. Check that the model named in `config/models.demo.json` is still free on OpenRouter, or change it.
+2. `config/models.demo.json` lists the models in the order to try them (nemotron-3-ultra, then nemotron-3.5-super-vl, then nemotron-3.5-lightning). Each gets 10 seconds; if one fails, is throttled or answers with something unusable, the next is asked. Check that they are still free on OpenRouter, or change the list. The terminal shows a `model_attempt` line for each try (model, ok, HTTP status; never any email text).
 3. `npm run demo:ai`, then use **Load Spring Sale** or **Load Order Update** on the Analyze page.
 
 Free hosted models may keep and train on prompts. That is acceptable here only because nothing but

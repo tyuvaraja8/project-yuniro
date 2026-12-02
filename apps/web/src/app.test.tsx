@@ -1034,3 +1034,48 @@ describe("guided fixes: the subject line", () => {
     expect(section.textContent).toContain("Spring savings");
   });
 });
+
+describe("guided fixes: wording per kind", () => {
+  const withOffer = (kind: "text" | "fallback", source: "llm" | "rule") => {
+    const f = makeFinding("a", {
+      source,
+      ...(source === "llm"
+        ? { confidence: "medium" as const, ruleId: "LLM-NOTE", severity: "warning" as const }
+        : { ruleId: "TOK-001" }),
+    });
+    return makeAnalysis({
+      findings: [f],
+      guided: [
+        {
+          findingId: "a",
+          ruleId: f.ruleId,
+          kind,
+          label: "Your replacement wording",
+          hint: "Plain text",
+        },
+      ],
+      verdict:
+        source === "rule"
+          ? { result: "no-go", openBlockers: ["a"], byCategory: {} }
+          : { result: "go", openBlockers: [], byCategory: {} },
+      ranking: source === "rule" ? [{ findingId: "a", rank: 1, reason: "r" }] : [],
+    });
+  };
+
+  it("calls the AI-text form 'Edit this text', and keeps the AI badge on the finding", async () => {
+    const root = mount(fake(withOffer("text", "llm")).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='a']") as HTMLElement;
+    expect(buttons(row, "Edit this text")).toHaveLength(1);
+    expect(buttons(row, "Fix with your value")).toHaveLength(0);
+    expect(row.textContent).toContain("AI-suggested");
+    expect(buttons(row, "Mark as OK")).toHaveLength(0); // an AI note is not something a person marks OK
+  });
+
+  it("keeps 'Fix with your value' for a fallback on a personalization finding", async () => {
+    const root = mount(fake(withOffer("fallback", "rule")).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='a']") as HTMLElement;
+    expect(buttons(row, "Fix with your value")).toHaveLength(1);
+  });
+});

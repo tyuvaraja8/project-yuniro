@@ -13,17 +13,28 @@ import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
  * Pure: nothing here reads the clock, the network or the file system.
  */
 
-export type GuidedKind = "url" | "alt" | "subject";
+export type GuidedKind = "url" | "alt" | "subject" | "fallback" | "text";
 
 /** The rules that can be fixed with a typed value, and what kind of value each takes. */
 export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
+  "LINK-001": "url",
+  "LINK-002": "url",
   "LINK-003": "url",
   "LINK-005": "url",
+  "LINK-009": "url",
   "IMG-001": "alt",
   "IMG-002": "alt",
   "SUBJ-001": "subject",
   "SUBJ-002": "subject",
+  "TOK-001": "fallback",
 };
+
+/**
+ * What a finding takes: a rule finding by its rule, an AI finding always plain wording (the person
+ * writes the replacement; the AI never proposes or applies anything).
+ */
+export const guidedKindOf = (f: Finding): GuidedKind | undefined =>
+  f.source === "llm" ? "text" : GUIDED_RULES[f.ruleId];
 
 export type GuidedOffer = GuidedOfferShape;
 
@@ -40,14 +51,22 @@ const COPY: Record<GuidedKind, { label: string; hint: string }> = {
     label: "New subject line",
     hint: "Shorter subjects get read: about 50 characters is a good target",
   },
+  fallback: {
+    label: "Text to show when this value is empty",
+    hint: "For example: friend, or valued customer. Up to 100 characters, no quotes",
+  },
+  text: {
+    label: "Your replacement wording",
+    hint: "Replaces exactly the highlighted words. Plain text only; it never touches code",
+  },
 };
 
 /** The open findings that can be fixed by typing a value. */
 export function guidedOffers(findings: readonly Finding[]): GuidedOffer[] {
   const offers: GuidedOffer[] = [];
   for (const f of findings) {
-    const kind = GUIDED_RULES[f.ruleId];
-    if (kind === undefined || f.status !== "open" || f.source !== "rule") continue;
+    const kind = guidedKindOf(f);
+    if (kind === undefined || f.status !== "open") continue;
     offers.push({ findingId: f.id, ruleId: f.ruleId, kind, ...COPY[kind] });
   }
   return offers;
@@ -138,6 +157,32 @@ export function validateSubject(value: string): string | undefined {
 }
 
 const escapeAttr = (v: string): string => v.replace(/&/g, "&amp;");
+const escapeText = (v: string): string =>
+  v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** What to show when a personalization value is empty (it goes inside an AMPscript string). */
+function checkFallback(value: string): string | undefined {
+  if (value === "") return "Type the text to show when this value is empty.";
+  if (value.length > 100) return "Keep the fallback to 100 characters or fewer.";
+  if (/["<>\\]/.test(value) || hasControl(value)) {
+    return "The fallback can not contain double quotes, backslashes, angle brackets or line breaks.";
+  }
+  if (value.includes("%%")) return "The fallback can not contain personalization code (%%).";
+  if (hasInvisible(value, true))
+    return "The fallback can not contain invisible or direction-changing characters.";
+  return undefined;
+}
+
+/** Replacement wording for text an AI flagged: plain words, one line, no code. */
+function checkText(value: string): string | undefined {
+  if (value === "") return "Type the wording that should replace the highlighted text.";
+  if (value.length > 500) return "Keep the wording to 500 characters or fewer.";
+  if (hasControl(value)) return "The wording must be one line of plain text.";
+  if (value.includes("%%")) return "The wording can not contain personalization code (%%).";
+  if (hasInvisible(value, true))
+    return "The wording can not contain invisible or direction-changing characters.";
+  return undefined;
+}
 
 const within = (outer: { start: number; end: number }, span: { start: number; end: number }) =>
   outer.start <= span.start && span.end <= outer.end;
@@ -151,23 +196,76 @@ export function buildGuidedPatch(
   finding: Finding,
   value: string,
 ): GuidedResult {
-  const kind = GUIDED_RULES[finding.ruleId];
-  if (kind === undefined || finding.source !== "rule") {
-    return refuse("This finding can not be fixed by typing a value.");
-  }
+  const kind = guidedKindOf(finding);
+  if (kind === undefined) return refuse("This finding can not be fixed by typing a value.");
   if (kind === "subject") {
     return refuse("The subject line is not part of the HTML. Use the subject form to change it.");
   }
   const typed = value.trim();
-  const problem = kind === "url" ? checkUrl(typed) : checkAlt(typed);
+  const problem =
+    kind === "url"
+      ? checkUrl(typed)
+      : kind === "alt"
+        ? checkAlt(typed)
+        : kind === "fallback"
+          ? checkFallback(typed)
+          : checkText(typed);
   if (problem !== undefined) return refuse(problem);
 
   let start: number;
   let end: number;
   let replacement: string;
   let reason: string;
+  let targetsRegion = false;
 
-  if (kind === "url") {
+  if (kind === "fallback") {
+    // the one edit allowed to replace protected text: exactly one `%%Name%%` token, by itself
+    const token = doc.regions.find(
+      (r) =>
+        r.kind === "token" &&
+        r.closed &&
+        r.start === finding.span.start &&
+        r.end === finding.span.end,
+    );
+    if (!token || !token.name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(token.name)) {
+      return refuse(
+        "This is not a simple personalization token (%%Name%%), so a fallback can not be added here. Edit it in your source.",
+      );
+    }
+    start = token.start;
+    end = token.end;
+    replacement = `%%=IIF(Empty(AttributeValue("${token.name}")), "${typed}", AttributeValue("${token.name}"))=%%`;
+    reason = `Show "${typed}" when ${token.name} is empty.`;
+    targetsRegion = true;
+  } else if (kind === "text") {
+    const block = doc.textBlocks.find((b) => within(b, finding.span));
+    if (!block || finding.span.end <= finding.span.start || finding.span.end > doc.html.length) {
+      return refuse(
+        "The highlighted words are not plain text in the email, so they can not be replaced here.",
+      );
+    }
+    if (/[<>]/.test(doc.html.slice(finding.span.start, finding.span.end))) {
+      return refuse("The highlighted part includes markup, so it can not be replaced here.");
+    }
+    // never cut an entity such as &amp; in half: the page would show a broken character
+    const picked = doc.html.slice(finding.span.start, finding.span.end);
+    const before = doc.html.slice(Math.max(0, finding.span.start - 12), finding.span.start);
+    const after = doc.html.slice(finding.span.end, finding.span.end + 12);
+    if (/&[#A-Za-z0-9]{1,10}$/.test(before) && /^[#A-Za-z0-9]{0,10};/.test(picked)) {
+      return refuse(
+        "The highlighted words start in the middle of a special character, so they can not be replaced here.",
+      );
+    }
+    if (/&[#A-Za-z0-9]{0,10}$/.test(picked) && /^[#A-Za-z0-9]{0,10};/.test(after)) {
+      return refuse(
+        "The highlighted words end in the middle of a special character, so they can not be replaced here.",
+      );
+    }
+    start = finding.span.start;
+    end = finding.span.end;
+    replacement = escapeText(typed);
+    reason = "Use the wording you typed.";
+  } else if (kind === "url") {
     const link = doc.links.find((l) => within(l.href, finding.span));
     if (!link) return refuse("The link this finding pointed at is no longer in the email.");
     start = link.href.start;
@@ -193,7 +291,7 @@ export function buildGuidedPatch(
 
   const expected = doc.html.slice(start, end);
   // an edit that would cut through code the person did not mean to replace is not offered
-  for (const r of doc.regions) {
+  for (const r of targetsRegion ? [] : doc.regions) {
     if (r.start < end && start < r.end) {
       return refuse(
         "That part of the email contains personalization or AMPscript code, so it can not be replaced here.",

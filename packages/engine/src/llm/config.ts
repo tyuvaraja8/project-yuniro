@@ -28,30 +28,61 @@ const isLoopbackHost = (host: string): boolean =>
  * allowed, or loopback so tests can use a local fake server. The egress acknowledgement
  * must be present and true, like live link checking.
  */
-const HostedDemoSchema = z.object({
-  baseUrl: z
-    .string()
-    .default(`https://${HOSTED_HOST}/api/v1`)
-    .refine(
-      (u) => {
-        const parsed = parseHttpUrl(u);
-        if (parsed === null || parsed.userinfo !== null) return false;
-        const host = parsed.host.toLowerCase();
-        // The key travels in a header, so it may only go to OpenRouter over https (no odd port), or to
-        // this machine for a local fake server. A private-looking name could resolve publicly.
-        if (isLoopbackHost(host)) return true;
-        return parsed.scheme === "https" && host === HOSTED_HOST && parsed.port === null;
-      },
-      {
-        message: "the demo provider may only use https://openrouter.ai or this machine (loopback)",
-      },
-    ),
-  model: z.string().trim().min(1),
-  acknowledgeEgress: z.literal(true, {
-    message: "the demo provider needs acknowledgeEgress: true (synthetic samples only)",
-  }),
-  timeoutMs: z.number().int().min(1000).max(120000).default(30000),
-});
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+const HostedDemoSchema = z
+  .object({
+    baseUrl: z
+      .string()
+      .default(`https://${HOSTED_HOST}/api/v1`)
+      .refine(
+        (u) => {
+          const parsed = parseHttpUrl(u);
+          if (parsed === null || parsed.userinfo !== null) return false;
+          const host = parsed.host.toLowerCase();
+          // The key travels in a header, so it may only go to OpenRouter over https (no odd port), or to
+          // this machine for a local fake server. A private-looking name could resolve publicly.
+          if (isLoopbackHost(host)) return true;
+          return parsed.scheme === "https" && host === HOSTED_HOST && parsed.port === null;
+        },
+        {
+          message:
+            "the demo provider may only use https://openrouter.ai or this machine (loopback)",
+        },
+      ),
+    /** One model, the older way. Use `models` for a fallback order. */
+    model: z.string().trim().regex(MODEL_ID, "a model id looks like provider/name").optional(),
+    /** Models in the order to try them: when one fails, is throttled or is too slow, the next is asked. */
+    models: z
+      .array(z.string().trim().regex(MODEL_ID, "a model id looks like provider/name"))
+      .min(1)
+      .max(6)
+      .optional(),
+    acknowledgeEgress: z.literal(true, {
+      message: "the demo provider needs acknowledgeEgress: true (synthetic samples only)",
+    }),
+    /** The whole advisory stage, across every model. */
+    timeoutMs: z.number().int().min(1000).max(120000).default(30000),
+    /** How long each model gets before the next one is asked. */
+    modelTimeoutMs: z.number().int().min(2000).max(60000).default(10000),
+  })
+  .superRefine((h, ctx) => {
+    if ((h.model === undefined) === (h.models === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["models"],
+        message:
+          "name the models to use: either `model` (one) or `models` (an ordered list), not both",
+      });
+    }
+  })
+  .transform((h) => ({
+    baseUrl: h.baseUrl,
+    acknowledgeEgress: h.acknowledgeEgress,
+    timeoutMs: h.timeoutMs,
+    modelTimeoutMs: h.modelTimeoutMs,
+    models: [...new Set(h.models ?? (h.model ? [h.model] : []))],
+  }));
 
 const ModelSchema = z.object({
   id: z.string().min(1),

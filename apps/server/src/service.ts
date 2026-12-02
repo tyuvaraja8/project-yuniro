@@ -5,7 +5,7 @@ import {
   analyze,
   applyPatches,
   buildGuidedPatch,
-  GUIDED_RULES,
+  guidedKindOf,
   guidedOffers,
   parse,
   sfmcProfile,
@@ -228,6 +228,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         overrides: s.overrides,
         ...(s.state ? { state: s.state } : {}),
         previousFindings: s.findings.filter((f) => f.source === "rule"),
+        // a person's edit of AI-flagged text stays valid while that AI note is still shown
+        keepPatchesFor: (s.advisory ?? []).map((f) => f.id),
       },
     );
     s.state = report.state;
@@ -567,8 +569,17 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         if (!s.state) throw notFound();
         const finding = s.findings.find((f) => f.id === findingId && f.status === "open");
         if (!finding) throw notFound();
-        if (GUIDED_RULES[finding.ruleId] === undefined || finding.source !== "rule") {
+        if (guidedKindOf(finding) === undefined) {
           throw new ServiceError(400, { error: "invalid_input", fields: ["findingId"] });
+        }
+        // an AI note points into the text the model saw. That is only the original text while no fix
+        // has been applied (applying one clears the notes), so never trust one after that.
+        if (finding.source === "llm" && s.state.applied.length > 0) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["findingId"],
+            message: "That AI note is out of date because a fix was applied after it was written.",
+          });
         }
         const built = buildGuidedPatch(parse(s.state.original, sfmcProfile), finding, value);
         if (!built.ok) {

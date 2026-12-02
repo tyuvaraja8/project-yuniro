@@ -65,7 +65,7 @@ function provider(
   over: Partial<Parameters<typeof createHostedDemoProvider>[0]> = {},
 ) {
   return createHostedDemoProvider({
-    config: { baseUrl, model: "example/free:free", timeoutMs: 5000 },
+    config: { baseUrl, models: ["example/free:free"], timeoutMs: 5000, modelTimeoutMs: 5000 },
     apiKey: KEY,
     gate: createDemoGate([sample]),
     ...over,
