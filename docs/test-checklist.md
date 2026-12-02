@@ -30,7 +30,7 @@ use `npm run demo:live` or `npm start` for these.
 | UTM-002 | Give two links different UTM values | warning | Automatic |
 | UTM-003 | Write a UTM value in a different case, e.g. `Spring_Sale` where the convention is lower case | info | Automatic |
 | TOK-001 | Use `%%FirstName%%`, `%%=v(@tier)=%%` or `%%=AttributeValue("City")=%%` with no fallback | blocker | Automatic when a default exists (brand value, built-in sample record, or made from the field name); Typed; fields that must be real (order number, balance, surname, promo code, dates, links) are fixed by hand |
-| TOK-002 | Open `%%[` or `%%=` and never close it, add an `IF` with no `ENDIF` (or an `ENDIF` with no `IF`), or a `FOR` with no `NEXT` | blocker | Source (stays a blocker) |
+| TOK-002 | Open `%%[` or `%%=` and never close it, add an `IF` with no `ENDIF` (or an `ENDIF` with no `IF`), or a `FOR` with no `NEXT` | blocker | Automatic (previewed) for: a plain unclosed output (`%%=v(@x` before a tag), a lone stray `ENDIF`/`NEXT` block, a missing `ENDIF`/`NEXT` when the body is in the same block; otherwise Source (stays a blocker) |
 | SUBJ-001 | Make the subject over 50 characters (brand setting) | warning | Auto fixes (shorter at a word boundary), or Typed |
 | SUBJ-002 | Make the subject over 70 characters (brand setting) | blocker | Auto fixes, or Typed |
 | SUBJ-003 | Write the subject in ALL CAPS, add `!!!` or `???`, or put a token in it | warning | Auto fixes (sentence case, one mark), or Typed |

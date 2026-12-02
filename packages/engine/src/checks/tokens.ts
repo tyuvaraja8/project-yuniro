@@ -19,6 +19,8 @@ const VARIABLE_OUTPUT = /^(?:v\s*\(\s*(@\w+)\s*\)|(@\w+))$/i;
 
 interface Block {
   region: ProtectedRegion;
+  /** True for code inside an Outlook conditional (it can be read but not edited). */
+  hidden?: boolean;
   /** Text between `%%[` and `]%%`. */
   inner: string;
 }
@@ -296,17 +298,20 @@ export const tokenFallbackCheck: Check = {
  * inside "next best offer" or a comment is never mistaken for code. Strings are read first (a `//`
  * inside one is not a comment) and a comment hides an apostrophe in it.
  */
-function codeOnly(src: string): string {
+function scanCode(src: string): { code: string; ok: boolean } {
   let out = "";
+  let ok = true;
   let i = 0;
   while (i < src.length) {
     const c = src[i] as string;
     if (c === '"' || c === "'") {
       const close = src.indexOf(c, i + 1);
+      if (close === -1) ok = false;
       out += '""';
       i = close === -1 ? src.length : close + 1;
     } else if (c === "/" && src[i + 1] === "*") {
       const close = src.indexOf("*/", i + 2);
+      if (close === -1) ok = false;
       out += " ";
       i = close === -1 ? src.length : close + 2;
     } else if (c === "/" && src[i + 1] === "/") {
@@ -318,7 +323,7 @@ function codeOnly(src: string): string {
       i += 1;
     }
   }
-  return out;
+  return { code: out, ok };
 }
 
 /**
@@ -335,10 +340,120 @@ function balanceBlocks(ctx: CheckContext): Block[] {
       blocks.push({
         region: { kind: "ampBlock", start, end: start + m[0].length, closed: true },
         inner: m[1] ?? "",
+        hidden: true,
       });
     }
   }
   return blocks.sort((a, b) => a.region.start - b.region.start);
+}
+
+interface Open {
+  kind: "IF" | "FOR";
+  block: Block;
+  /** Where the opener sits in the block's code (strings and comments removed). */
+  at: number;
+  code: string;
+}
+interface Unbalanced {
+  block: Block;
+  word: string;
+  open?: Open;
+  /** For a closer: nothing at all was open when it was met (not merely the wrong kind of opener). */
+  emptyStack?: boolean;
+}
+interface Trust {
+  /** No AMPscript block is left unclosed, so the pairing of openers and closers can be read. */
+  pairing: boolean;
+  /** Code inside an Outlook conditional uses IF/FOR/ENDIF/NEXT, which can pair with code outside. */
+  hiddenKeywords: boolean;
+}
+
+type Fix = NonNullable<Proposal["fixes"]>[number];
+
+/**
+ * A fix for one unbalanced IF/FOR/ENDIF/NEXT, only where the answer is not a guess: a stray closer
+ * that is alone in its block and met an empty stack is removed, and a missing closer is added at the
+ * end of the block when the opener's body (the code after THEN or DO) is written in the same block.
+ * When the body is HTML after the block, where the closer goes is the person's call, so there is no
+ * fix. Nothing is offered while a block is unclosed, when a string or comment is never closed, or
+ * for code inside an Outlook conditional (the parser protects it).
+ */
+function unbalancedFix(html: string, u: Unbalanced, all: Unbalanced[], trust: Trust): Fix[] {
+  const region = u.block.region;
+  if (!trust.pairing || u.block.hidden || !scanCode(u.block.inner).ok) return [];
+  if (all.filter((x) => x.block === u.block).length !== 1) return [];
+  const text = html.slice(region.start, region.end);
+  if (!u.open) {
+    if (!u.emptyStack || trust.hiddenKeywords) return [];
+    if (!/^(?:ENDIF|NEXT(?:\s+@\w+)?)$/i.test(scanCode(u.block.inner).code.trim())) return [];
+    return [
+      {
+        start: region.start,
+        end: region.end,
+        replacement: "",
+        reason: `Remove the stray ${u.word} (it closes nothing).`,
+        risk: "medium",
+      },
+    ];
+  }
+  const { code, at, kind } = u.open;
+  const after = code.slice(at + kind.length);
+  const keyword =
+    kind === "IF" ? /(?<![\w@])THEN(?![\w])([\s\S]*)$/i : /(?<![\w@])DO(?![\w])([\s\S]*)$/i;
+  const body = keyword.exec(after)?.[1];
+  if (body === undefined || body.trim() === "") return [];
+  const variable = kind === "FOR" ? /^\s*(@\w+)/.exec(after)?.[1] : undefined;
+  if (kind === "FOR" && !variable) return [];
+  const closer = kind === "IF" ? "ENDIF" : `NEXT ${variable}`;
+  // a line comment at the end would swallow the closer if it stayed on the same line
+  const gap = /\/\//.test(u.block.inner) ? "\n" : " ";
+  return [
+    {
+      start: region.start,
+      end: region.end,
+      replacement: `${text.slice(0, text.length - 3).trimEnd()}${gap}${closer} ]%%`,
+      reason: `Close the ${kind} with ${closer} at the end of this block (its body is the code after ${kind === "IF" ? "THEN" : "DO"}). Check that is where it should end.`,
+      risk: "medium",
+    },
+  ];
+}
+
+/**
+ * Close an AMPscript output that lost its end (`%%=v(@name` then a tag): the missing parentheses
+ * and `=%%` are added. Only when the code stops exactly where a tag begins (`<` then a letter, `/`
+ * or `!`), or at the end of the line or file; it sits outside any tag; the quotes balance; it is a
+ * single call or variable (no loose words after it); and it does not end in a comma or an operator.
+ */
+function closeOutputFix(ctx: CheckContext, r: ProtectedRegion): Fix[] {
+  const html = ctx.doc.html;
+  const next = html[r.end];
+  const endsAtTag = next === "<" && /^<[A-Za-z/!]/.test(html.slice(r.end, r.end + 2));
+  if (next !== undefined && next !== "\r" && next !== "\n" && !endsAtTag) return [];
+  if (ctx.doc.tags.some((t) => r.start > t.start && r.start < t.end)) return [];
+  const raw = html.slice(r.start + 3, r.end);
+  const expr = raw.trimEnd();
+  const trailing = raw.slice(expr.length);
+  if (expr.trim() === "" || expr.includes("%%")) return [];
+  const scan = scanCode(expr);
+  if (!scan.ok) return [];
+  const blanked = scan.code.trim();
+  if (/[,(=+\-*/<>&|!]$/.test(blanked)) return [];
+  if (/[\w@")]\s+[\w@"]/.test(blanked)) return [];
+  let depth = 0;
+  for (const c of blanked) {
+    if (c === "(") depth += 1;
+    else if (c === ")") depth -= 1;
+  }
+  if (depth < 0) return [];
+  return [
+    {
+      start: r.start,
+      end: r.end,
+      replacement: `%%=${expr}${")".repeat(depth)}=%%${trailing}`,
+      reason: "Close this output so it ends where the code ends.",
+      risk: "medium",
+    },
+  ];
 }
 
 export const tokenSyntaxCheck: Check = {
@@ -355,31 +470,41 @@ export const tokenSyntaxCheck: Check = {
           "TOK-002",
           { start: r.start, end: r.end },
           `This ${what} is opened but never closed, so the email may not send or may show code to subscribers.`,
-          { evidence: { text: html.slice(r.start, r.end), reason: "unclosed" } },
+          {
+            evidence: { text: html.slice(r.start, r.end), reason: "unclosed" },
+            fixes: r.kind === "inlineAmp" ? closeOutputFix(ctx, r) : [],
+          },
         ),
       );
     }
 
     // IF/ENDIF and FOR/NEXT must balance across blocks (string contents ignored).
-    const stack: Array<{ kind: "IF" | "FOR"; block: ProtectedRegion }> = [];
-    const unbalanced: Array<{ block: ProtectedRegion; word: string }> = [];
+    const stack: Open[] = [];
+    const unbalanced: Unbalanced[] = [];
+    let hiddenKeywords = false;
     for (const b of balanceBlocks(ctx)) {
-      const code = codeOnly(b.inner);
+      const code = scanCode(b.inner).code;
       for (const m of code.matchAll(/(?<![\w@])(IF|ENDIF|FOR|NEXT)(?![\w])/gi)) {
+        if (b.hidden) hiddenKeywords = true;
         const word = (m[1] as string).toUpperCase();
-        if (word === "IF" || word === "FOR") stack.push({ kind: word, block: b.region });
-        else {
+        if (word === "IF" || word === "FOR") {
+          stack.push({ kind: word, block: b, at: m.index ?? 0, code });
+        } else {
           const want = word === "ENDIF" ? "IF" : "FOR";
           const top = stack[stack.length - 1];
           if (top && top.kind === want) stack.pop();
-          else unbalanced.push({ block: b.region, word });
+          else unbalanced.push({ block: b, word, emptyStack: stack.length === 0 });
         }
       }
     }
-    for (const s of stack) unbalanced.push({ block: s.block, word: s.kind });
+    for (const s of stack) unbalanced.push({ block: s.block, word: s.kind, open: s });
+    const trust: Trust = {
+      pairing: !ctx.doc.regions.some((r) => !r.closed && r.kind === "ampBlock"),
+      hiddenKeywords,
+    };
     const reported = new Set<string>();
     for (const u of unbalanced) {
-      const key = `${u.block.start}:${u.word}`;
+      const key = `${u.block.region.start}:${u.word}`;
       if (reported.has(key)) continue;
       reported.add(key);
       const opener = u.word === "IF" || u.word === "FOR";
@@ -387,16 +512,17 @@ export const tokenSyntaxCheck: Check = {
       out.push(
         propose(
           "TOK-002",
-          { start: u.block.start, end: u.block.end },
+          { start: u.block.region.start, end: u.block.region.end },
           opener
             ? `This AMPscript block has an ${u.word} that is never closed with ${closer}.`
             : `This AMPscript block has an ${u.word} with no matching ${u.word === "ENDIF" ? "IF" : "FOR"}.`,
           {
             evidence: {
-              text: html.slice(u.block.start, u.block.end),
+              text: html.slice(u.block.region.start, u.block.region.end),
               reason: "unbalanced",
               word: u.word,
             },
+            fixes: unbalancedFix(html, u, unbalanced, trust),
           },
         ),
       );

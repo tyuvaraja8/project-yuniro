@@ -21,7 +21,7 @@ instead. Four ways, from least to most effort:
 | LINK-012 | Link could not be verified | | | | information only |
 | UTM-001 / 002 / 003 | Missing, differing or oddly cased UTM values | yes | | | |
 | TOK-001 | Personalization with no fallback | yes, whenever a default exists: your brand's own, the built-in sample record, or one made from the field's own name | the same defaults, as a previewed edit | a fallback | a field that must be real data (order number, balance, surname, promo code, date, link), or an output that is not a single value (Concat, FormatDate, a calculation) |
-| TOK-002 | Unclosed or malformed code | | | | yes (the fix is a guess) |
+| TOK-002 | Unclosed or malformed code | an unclosed output when its code is plain; a stray `ENDIF`/`NEXT` alone in its block; a missing `ENDIF`/`NEXT` when the body is in the same block | | | an `IF`/`FOR` whose body is HTML after the block (where it ends is your call), an unclosed `%%[` block, code in an Outlook conditional |
 | SUBJ-001 / 002 | Subject too long | | a shorter subject | a new subject | |
 | SUBJ-003 | Shouting, repeated punctuation, token in subject | | sentence case, one mark | a new subject | |
 | PRE-001 | Preheader too long or repeats the subject | | a shorter preheader | a new preheader | |
@@ -66,8 +66,10 @@ the brand file.
 
 - **A field that must be real data** (see the sample record above): fixed by hand, with "Fix with your
   value".
-- **TOK-002** (code opened and never closed): any automatic closing would be a guess about code that
-  decides what subscribers see. It is a blocker in the rule catalog, and stays one (decided).
+- **TOK-002** (code opened and never closed): fixed automatically only where the answer is not a guess
+  (see the table; every such fix is previewed and medium risk). When an `IF` or `FOR` has its body as
+  HTML after the block, or a block is unclosed, where it ends decides what subscribers see, so it stays
+  with you. It is a blocker in the rule catalog, and stays one (decided).
 - **LINK-012** is information, not a problem. Links are really checked only with `npm run demo:live`;
   plain `npm run demo` shows the broken sample's recorded results, and a link with no result is "not
   checked", never a blocker.

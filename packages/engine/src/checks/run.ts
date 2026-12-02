@@ -111,7 +111,15 @@ export function runChecks(
         state: "proposed",
       };
       if (violatesProtection(patch, ctx.doc.regions)) return;
-      if (firstUnclosed && patch.start >= firstUnclosed.start) return;
+      // past the first unclosed region the parse can not be trusted, so nothing there is offered;
+      // the one exception is the edit that closes that region itself
+      const closesIt =
+        p.ruleId === "TOK-002" &&
+        firstUnclosed !== undefined &&
+        firstUnclosed.kind === "inlineAmp" &&
+        patch.start === firstUnclosed.start &&
+        patch.end === firstUnclosed.end;
+      if (firstUnclosed && patch.start >= firstUnclosed.start && !closesIt) return;
       // two findings proposing the identical edit share one patch, so applying everything
       // never conflicts with itself
       const key = `${patch.start}:${patch.end}:${patch.replacement}`;

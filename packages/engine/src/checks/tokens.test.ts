@@ -182,3 +182,155 @@ describe("TOK-002: balance of IF/ENDIF and FOR/NEXT ignores comments and reads O
     expect(tok2("<!--[if mso]>%%[ IF @x == 1 THEN ]%%<![endif]--><p>a</p>")).toHaveLength(1);
   });
 });
+
+describe("TOK-002 fixes: only where the answer is not a guess", () => {
+  const page = (b: string): string =>
+    `<html lang="en"><body>${b}<p><a href="%%unsub_center_url%%">Unsubscribe</a> 1 Sample Street, Springfield 12345</p></body></html>`;
+  const run = (html: string) => {
+    const r = analyzeForTest(html);
+    return { r, f: withRule(r.findings, "TOK-002") };
+  };
+  const applyAll = (html: string) => {
+    const r = analyzeForTest(html);
+    const ids = r.patches
+      .filter((p) => withRule(r.findings, "TOK-002").some((f) => f.id === p.findingId))
+      .map((p) => p.id);
+    const out = applyPatches(
+      createPatchState(html, findProtectedRegions(html, sfmcProfile), r.patches),
+      ids,
+    );
+    return { out, ids };
+  };
+
+  const broken = page(
+    '<div style="display:none">\n%%[ ENDIF ]%%\n%%[ IF @tier == "Gold" THEN SET @perk = "lounge" ]%%\n%%[ FOR @i = 1 TO 3 DO SET @total = Add(@total, @i) ]%%\n%%=v(@oops</div>',
+  );
+
+  it("fixes the four defects of a hidden test block, each as a previewed edit", () => {
+    const { f, r } = run(broken);
+    expect(f).toHaveLength(4);
+    expect(f.every((x) => x.patchIds.length === 1)).toBe(true);
+    expect(r.patches.every((p) => p.risk === "medium")).toBe(true);
+    const { out, ids } = applyAll(broken);
+    expect(ids).toHaveLength(4);
+    expect(out.rejected).toEqual([]);
+    expect(out.state.current).not.toContain("%%[ ENDIF ]%%\n%%[ IF");
+    expect(out.state.current).toContain('SET @perk = "lounge" ENDIF ]%%');
+    expect(out.state.current).toContain("SET @total = Add(@total, @i) NEXT @i ]%%");
+    expect(out.state.current).toContain("%%=v(@oops)=%%</div>");
+    expect(withRule(analyzeForTest(out.state.current).findings, "TOK-002")).toEqual([]);
+  });
+
+  it("leaves everything else in the email byte-identical", () => {
+    const { out } = applyAll(broken);
+    expect(
+      out.state.current.startsWith('<html lang="en"><body><div style="display:none">\n\n'),
+    ).toBe(true);
+    expect(out.state.current).toContain("%%unsub_center_url%%");
+  });
+
+  it("gives no fix when the opener's body is HTML after the block (where it ends is a person's call)", () => {
+    const { f, r } = run(page("%%[ IF @x == 1 THEN ]%%<p>shown</p>"));
+    expect(f).toHaveLength(1);
+    expect(r.patches.filter((p) => p.findingId === f[0]!.id)).toEqual([]);
+    const loop = run(page("%%[ FOR @i = 1 TO 3 DO ]%%<p>row</p>"));
+    expect(loop.r.patches.filter((p) => p.findingId === loop.f[0]!.id)).toEqual([]);
+  });
+
+  it("gives no fix for a stray closer that sits in a block with other code", () => {
+    const { f, r } = run(page("%%[ SET @a = 1 ENDIF ]%%<p>a</p>"));
+    expect(f).toHaveLength(1);
+    expect(r.patches.filter((p) => p.findingId === f[0]!.id)).toEqual([]);
+  });
+
+  it("puts a closer on its own line when the block ends with a line comment", () => {
+    const html = page("%%[ IF @x == 1 THEN SET @a = 1 // keep this\n ]%%<p>a</p>");
+    const { out } = applyAll(html);
+    expect(out.state.current).toContain("// keep this\nENDIF ]%%");
+  });
+
+  it("closes an output only when its code is plain and parentheses can be counted", () => {
+    const ok = applyAll(page('<p>%%=Concat(@a, "x"</p>'));
+    expect(ok.out.state.current).toContain('<p>%%=Concat(@a, "x")=%%</p>');
+    // an unclosed string means the end of the code can not be known
+    const open = run(page('<p>%%=Concat(@a, "x</p>'));
+    expect(open.r.patches.filter((p) => p.findingId === open.f[0]!.id)).toEqual([]);
+    // inside a tag's attribute the missing end could be anywhere
+    const attr = run(page('<a href="%%=RedirectTo(@u">go</a>'));
+    expect(attr.r.patches.filter((p) => attr.f.some((x) => x.id === p.findingId))).toEqual([]);
+  });
+
+  it("never edits code inside an Outlook conditional", () => {
+    const html = page("<!--[if mso]>%%[ IF @x == 1 THEN SET @a = 1 ]%%<![endif]-->");
+    const { f, r } = run(html);
+    expect(f).toHaveLength(1);
+    expect(r.patches.filter((p) => p.findingId === f[0]!.id)).toEqual([]);
+  });
+});
+
+describe("TOK-002 fixes: refusals the review asked for", () => {
+  const page = (b: string): string =>
+    `<html lang="en"><body>${b}<p><a href="%%unsub_center_url%%">Unsubscribe</a> 1 Sample Street, Springfield 12345</p></body></html>`;
+  const fixesFor = (html: string) => {
+    const r = analyzeForTest(html);
+    const f = withRule(r.findings, "TOK-002");
+    return { f, patches: r.patches.filter((p) => f.some((x) => x.id === p.findingId)), r };
+  };
+
+  it("does not close an output cut at a < that is an operator, or one with trailing words or a dangling end", () => {
+    expect(fixesFor(page('<p>%%=IIF(@n < 5,"a","b")\n</p>')).patches).toEqual([]);
+    expect(fixesFor(page("<p>%%=Concat(@a,\n</p>")).patches).toEqual([]);
+    expect(fixesFor(page("<p>%%=v(@name Hello there\n</p>")).patches).toEqual([]);
+  });
+
+  it("keeps the space between a closed output and the tag after it", () => {
+    const html = page("<p>%%=v(@x <b>bold</b></p>");
+    const { patches } = fixesFor(html);
+    expect(patches).toHaveLength(1);
+    expect(patches[0]!.replacement).toBe("%%=v(@x)=%% ");
+  });
+
+  it("offers no balance fix while a %%[ block is unclosed (the pairing can not be trusted)", () => {
+    const html = page("%%[ IF @a THEN SET @x = 1 ]%%<p>a</p>\n%%[ ENDIF\n<p>b</p>");
+    expect(fixesFor(html).patches).toEqual([]);
+  });
+
+  it("does not remove an ENDIF that only looks stray because of an open FOR", () => {
+    const html = page(
+      "%%[ IF @a THEN SET @x = 1 ]%%<p>a</p>%%[ FOR @i = 1 TO 3 DO SET @s = @i ]%%<p>b</p>%%[ ENDIF ]%%",
+    );
+    const { patches } = fixesFor(html);
+    expect(patches.some((p) => p.replacement === "")).toBe(false);
+  });
+
+  it("offers no fix when a string or comment is never closed", () => {
+    expect(fixesFor(page("%%[ IF @a THEN SET @n = O'Brien ]%%<p>a</p>")).patches).toEqual([]);
+    expect(fixesFor(page("%%[ IF @a THEN SET @n = 1 /* note ]%%<p>a</p>")).patches).toEqual([]);
+  });
+
+  it("does not read a variable named @do or @then as the keyword", () => {
+    expect(fixesFor(page("%%[ FOR @do = 1 TO 3 ]%%<p>a</p>")).patches).toEqual([]);
+    expect(fixesFor(page("%%[ IF @then == 1 ]%%<p>a</p>")).patches).toEqual([]);
+  });
+
+  it("offers no stray-closer removal when Outlook-conditional code also has IF/ENDIF", () => {
+    const html = page("%%[ ENDIF ]%%<!--[if mso]>%%[ IF @x == 1 THEN SET @a = 1 ]%%<![endif]-->");
+    expect(fixesFor(html).patches.some((p) => p.replacement === "")).toBe(false);
+  });
+
+  it("converges: after the fixes are applied, the check finds nothing and offers nothing", () => {
+    const html = page(
+      '%%[ ENDIF ]%%%%[ IF @t == "G" THEN SET @p = "l" ]%%%%[ FOR @i = 1 TO 3 DO SET @n = @i ]%%<p>%%=v(@p</p>',
+    );
+    const r = analyzeForTest(html);
+    const ids = r.patches
+      .filter((p) => withRule(r.findings, "TOK-002").some((f) => f.id === p.findingId))
+      .map((p) => p.id);
+    const out = applyPatches(
+      createPatchState(html, findProtectedRegions(html, sfmcProfile), r.patches),
+      ids,
+    );
+    expect(out.rejected).toEqual([]);
+    expect(fixesFor(out.state.current).f).toEqual([]);
+  });
+});
