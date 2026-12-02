@@ -109,6 +109,14 @@ describe("BrandConfigSchema: rule controls (disable, or lower the severity; neve
     expect(parse({ rules: { downgrade: { "CMP-001": "warning" } } }).success).toBe(false);
   });
 
+  it("locks the https://www. link rule: LINK-001 and LINK-002 cannot be disabled or lowered", () => {
+    for (const id of ["LINK-001", "LINK-002"]) {
+      expect(parse({ rules: { disabled: [id] } }).success, id).toBe(false);
+      expect(parse({ rules: { downgrade: { [id]: "info" } } }).success, id).toBe(false);
+    }
+    expect(parse({ rules: { downgrade: { "LINK-001": "warning" } } }).success).toBe(false);
+  });
+
   it("does not let a rule be both disabled and lowered", () => {
     expect(
       parse({ rules: { disabled: ["SUBJ-002"], downgrade: { "SUBJ-002": "warning" } } }).success,

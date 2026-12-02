@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Brightleaf order</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @orderId, @rows, @rowCount, @i, @row, @item, @total, @trackUrl
+  SET @orderId = AttributeValue("OrderId")
+  SET @rows = LookupRows("Orders_Demo", "OrderId", @orderId)
+  SET @rowCount = RowCount(@rows)
+  SET @total = 0
+  IF @rowCount > 0 THEN
+    FOR @i = 1 TO @rowCount DO
+      SET @row = Row(@rows, @i)
+      SET @total = Add(@total, Field(@row, "LineTotal"))
+    NEXT @i
+  ENDIF
+  SET @trackUrl = Concat("https://www.example.com/track?order=", @orderId)
+]%%
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:8px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:26px;line-height:32px;color:#111111;">Your order is on its way</h1>
+      <p style="margin:0 0 12px 0;">Order %%=v(@orderId)=%% has shipped. It contains %%=v(@rowCount)=%% items and the total was %%=FormatCurrency(@total, "en-US", 2)=%%.</p>
+      <p style="margin:0 0 12px 0;">Delivery is expected in 3 to 5 business days, so you should have it by %%=FormatDate(DateAdd(Now(), 5, "D"), "MMMM d")=%%.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:8px 32px 24px 32px;">
+      <a href="%%=RedirectTo(@trackUrl)=%%" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;text-decoration:none;border-radius:4px;">Track your package</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:16px 32px;font-family:Arial,sans-serif;font-size:13px;line-height:20px;color:#555555;">
+      Brightleaf Goods, 100 Sample Street, Springfield, ST 12345<br>
+      <a href="%%unsub_center_url%%" style="color:#555555;">Unsubscribe</a> | <a href="%%view_email_url%%" style="color:#555555;">View in browser</a>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

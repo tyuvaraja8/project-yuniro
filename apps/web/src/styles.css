@@ -341,3 +341,42 @@ td {
   margin: 0.25rem 0 0.75rem;
   padding-left: 1.25rem;
 }
+
+/* AI demo: samples picker and AMPscript explanations */
+.demo-samples {
+  margin-top: 12px;
+}
+.explanations ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.explanations li {
+  margin: 0 0 12px 0;
+}
+.explanations .code {
+  margin: 0 0 4px 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85rem;
+  border: 1px solid var(--line, #d0d4da);
+  border-radius: 4px;
+  background: var(--code-bg, #f6f7f9);
+}
+.send-notes {
+  margin-top: 8px;
+}
+
+/* Fix with your value */
+.guided-form,
+.guided-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d0d4da);
+  border-radius: 4px;
+}
+.guided-form input {
+  width: 100%;
+}

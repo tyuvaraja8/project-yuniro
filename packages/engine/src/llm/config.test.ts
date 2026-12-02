@@ -72,3 +72,93 @@ describe("ModelsConfigSchema: no online LLM, ever", () => {
     expect(parse(bad).success).toBe(false);
   });
 });
+
+describe("ModelsConfigSchema: the hosted demo provider (ADR-006 amended)", () => {
+  const demo = (over: Record<string, unknown> = {}, hosted: Record<string, unknown> = {}) => ({
+    activeProvider: "hosted-demo",
+    allowedProviders: ["stub", "hosted-demo"],
+    hostedDemo: { model: "example/free-model:free", acknowledgeEgress: true, ...hosted },
+    ...over,
+  });
+
+  it("accepts the demo config with the acknowledgement and the default OpenRouter address", () => {
+    const r = parse(demo());
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.hostedDemo?.baseUrl).toBe("https://openrouter.ai/api/v1");
+      expect(r.data.hostedDemo?.timeoutMs).toBe(30000);
+    }
+  });
+
+  it("is never the default and never allowed unless listed", () => {
+    expect(ModelsConfigSchema.parse({}).activeProvider).toBe("stub");
+    expect(parse(demo({ allowedProviders: ["stub"] })).success).toBe(false);
+  });
+
+  it("needs its settings block, a model, and the egress acknowledgement set to true", () => {
+    expect(
+      parse({ activeProvider: "hosted-demo", allowedProviders: ["hosted-demo"] }).success,
+    ).toBe(false);
+    expect(parse(demo({}, { model: "" })).success).toBe(false);
+    expect(parse(demo({}, { acknowledgeEgress: false })).success).toBe(false);
+    expect(parse(demo({}, { acknowledgeEgress: undefined })).success).toBe(false);
+  });
+
+  it("allows only the OpenRouter host over https, or a private address (for a local fake server)", () => {
+    expect(parse(demo({}, { baseUrl: "https://openrouter.ai/api/v1" })).success).toBe(true);
+    expect(parse(demo({}, { baseUrl: "http://127.0.0.1:9999/v1" })).success).toBe(true);
+    for (const url of [
+      "http://openrouter.ai/api/v1", // not https
+      "https://api.openai.com/v1",
+      "https://openrouter.ai.evil.example/v1",
+      "https://user:pw@openrouter.ai/api/v1",
+      "https://api.anthropic.com",
+    ]) {
+      expect(parse(demo({}, { baseUrl: url })).success, url).toBe(false);
+    }
+  });
+
+  it("never lets the shipped config switch it on", () => {
+    const raw = JSON.parse(
+      readFileSync(new URL("../../../../config/models.json", import.meta.url), "utf8"),
+    );
+    expect(ModelsConfigSchema.parse(raw).activeProvider).toBe("stub");
+    expect(ModelsConfigSchema.parse(raw).allowedProviders).not.toContain("hosted-demo");
+  });
+});
+
+describe("ModelsConfigSchema: hosted demo address, review fixes", () => {
+  const demo = (baseUrl: string) => ({
+    activeProvider: "hosted-demo",
+    allowedProviders: ["hosted-demo"],
+    hostedDemo: { model: "m", acknowledgeEgress: true, baseUrl },
+  });
+
+  it("outside OpenRouter only literal loopback is allowed: the key never goes to a name that could resolve publicly", () => {
+    for (const url of [
+      "http://collector.internal/v1",
+      "http://printer.local/v1",
+      "http://169.254.169.254/v1",
+      "http://0.0.0.0/v1",
+      "http://100.64.0.1/v1",
+      "http://10.0.0.5/v1",
+      "http://192.168.1.5/v1",
+    ]) {
+      expect(parse(demo(url)).success, url).toBe(false);
+    }
+    for (const url of [
+      "http://localhost:9/v1",
+      "http://127.0.0.1:9/v1",
+      "http://127.0.0.2:9/v1",
+      "http://[::1]:9/v1",
+    ]) {
+      expect(parse(demo(url)).success, url).toBe(true);
+    }
+  });
+
+  it("allows no port on the OpenRouter host", () => {
+    expect(parse(demo("https://openrouter.ai:8443/api/v1")).success).toBe(false);
+    expect(parse(demo("https://openrouter.ai:443/api/v1")).success).toBe(false);
+    expect(parse(demo("https://openrouter.ai/api/v1")).success).toBe(true);
+  });
+});

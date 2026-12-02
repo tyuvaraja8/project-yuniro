@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spring Sale at Brightleaf Goods</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;">
+%%[
+  VAR @name, @tier, @rate, @shopUrl
+  SET @name = AttributeValue("FirstName")
+  IF Empty(@name) THEN
+    SET @name = "friend"
+  ENDIF
+  SET @tier = AttributeValue("LoyaltyTier")
+  IF @tier == "Gold" THEN
+    SET @rate = "30"
+  ELSEIF @tier == "Silver" THEN
+    SET @rate = "20"
+  ELSE
+    SET @rate = "10"
+  ENDIF
+  SET @shopUrl = "https://www.example.com/spring?utm_source=email&utm_medium=newsletter&utm_campaign=spring_sale"
+]%%
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f4f4">
+<tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;background-color:#ffffff;">
+  <tr>
+    <td align="center" style="padding:20px 0;">
+      <img src="https://www.example.com/img/logo.png" width="180" height="48" alt="Brightleaf Goods" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:0 0 16px 0;">
+      <img src="https://www.example.com/img/spring-hero.jpg" width="600" height="300" alt="image1.jpg" style="display:block;border:0;">
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:8px 32px;font-family:Arial,sans-serif;font-size:16px;line-height:24px;color:#222222;">
+      <h1 style="margin:0 0 16px 0;font-size:28px;line-height:34px;color:#111111;">Hi %%=v(@name)=%%, your spring savings are here</h1>
+      <p style="margin:0 0 12px 0;">As a %%=v(@tier)=%% member you save %%=v(@rate)=%%% on everything this weekend. Our biggest sale of the year ends tonight, so hurry, because this offer will never come back and you will regret missing it.</p>
+      <p style="margin:0 0 12px 0;">Enjoy 15% off your first order when you shop in the spring collection.</p>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:8px 32px 24px 32px;">
+      <a href="%%=RedirectTo(@shopUrl)=%%" style="display:inline-block;background-color:#0a4fd6;color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;padding:14px 28px;text-decoration:none;border-radius:4px;">Click here</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" style="padding:16px 32px;font-family:Arial,sans-serif;font-size:13px;line-height:20px;color:#555555;">
+      Brightleaf Goods, 100 Sample Street, Springfield, ST 12345<br>
+      <a href="%%unsub_center_url%%" style="color:#555555;">Unsubscribe</a> | <a href="%%view_email_url%%" style="color:#555555;">View in browser</a>
+    </td>
+  </tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

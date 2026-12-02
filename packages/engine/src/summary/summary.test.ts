@@ -151,6 +151,18 @@ describe("buildSummary", () => {
   });
 });
 
+describe("buildSummary: before-you-send notes", () => {
+  it("always ends with the same reminders, on GO and on NO-GO, and they never change the verdict", () => {
+    const go = buildSummary(input([]));
+    const nogo = buildSummary(input(["b1"]));
+    expect(go.notes).toEqual(nogo.notes);
+    expect(go.notes.join(" ")).toMatch(/<style>/);
+    expect(go.notes.join(" ")).toMatch(/real browsers/);
+    expect(go.notes.join(" ")).toMatch(/test to yourself/);
+    expect(go.headline).toBe("No blockers remain, so this email can go.");
+  });
+});
+
 describe("buildSummary: review fixes", () => {
   it("counts only rule warnings and names AI notes separately", () => {
     const s = buildSummary(

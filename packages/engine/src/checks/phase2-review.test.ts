@@ -27,6 +27,35 @@ describe("a locked rule stays enforced even when a brand object skips the schema
   });
 });
 
+describe("the www link rule is locked at the source too", () => {
+  it("ignores an attempt to disable or lower LINK-002 from a raw brand object", () => {
+    const html = '<p><a href="https://example.com/x">x</a></p>';
+    const brand = {
+      ...defaultBrand,
+      rules: { disabled: ["LINK-002"], downgrade: { "LINK-001": "warning" as const } },
+    };
+    const links = new Map([
+      [
+        "https://example.com/x",
+        {
+          url: "https://example.com/x",
+          state: "ok" as const,
+          chain: [],
+          domainChanged: false,
+          httpsDowngrade: false,
+        },
+      ],
+    ]);
+    const run = runChecks(
+      { doc: parse(html, sfmcProfile), profile: sfmcProfile, brand, links },
+      allChecks,
+    );
+    const www = run.findings.filter((f) => f.ruleId === "LINK-001" || f.ruleId === "LINK-002");
+    expect(www.length).toBeGreaterThan(0);
+    expect(www.every((f) => f.severity !== "info")).toBe(true);
+  });
+});
+
 describe("phraseRegex", () => {
   it("never matches anything for an empty or blank phrase", () => {
     for (const p of ["", "   ", "\t\n"]) {

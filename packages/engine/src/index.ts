@@ -1,6 +1,7 @@
 export * from "./schema/index.js";
 export * from "./parser/index.js";
 export * from "./patch/index.js";
+export * from "./guided/guided.js";
 export * from "./verdict/index.js";
 export * from "./summary/summary.js";
 export * from "./analyze.js";
@@ -8,6 +9,7 @@ export * from "./config/brand.js";
 export * from "./config/app.js";
 export * from "./llm/config.js";
 export * from "./llm/advisory.js";
+export * from "./llm/demo.js";
 export { allChecks, RULE_CATALOG, RULE_IDS } from "./checks/index.js";
 export type { Check, CheckContext, Proposal } from "./checks/index.js";
 export { sfmcProfile } from "./profiles/sfmc.js";

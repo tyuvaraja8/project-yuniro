@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Api, BrandInfo, Health } from "./api.js";
+import type { Api, BrandInfo, DemoSample, Health } from "./api.js";
 import { Banner } from "./components/Banner.js";
+import { Explanations } from "./components/Explanations.js";
 import { Breakdown, Blockers, MarkedOk, Warnings } from "./components/Findings.js";
 import { AppliedChanges, ReviewQueue } from "./components/Fixes.js";
 import { HtmlView, Preview } from "./components/Html.js";
@@ -31,6 +32,7 @@ function InputPanel({
   busy,
   open,
   brands,
+  demos,
   onAnalyze,
   onClear,
 }: {
@@ -38,6 +40,7 @@ function InputPanel({
   busy: boolean;
   open: boolean;
   brands: BrandInfo[];
+  demos: DemoSample[];
   onAnalyze(input: { html: string; brand?: string; subject?: string; preheader?: string }): void;
   onClear(): void;
 }) {
@@ -72,6 +75,13 @@ function InputPanel({
     } catch {
       setProblem("The sample email could not be loaded.");
     }
+  };
+
+  const loadDemo = (d: DemoSample): void => {
+    setHtml(d.html);
+    setSubject(d.subject ?? "");
+    setPreheader(d.preheader ?? "");
+    setProblem(undefined);
   };
 
   return (
@@ -161,6 +171,28 @@ function InputPanel({
             Clear
           </button>
         </div>
+        {demos.length > 0 && (
+          <div class="demo-samples">
+            <p class="muted">
+              <span class="badge ai">AI demo</span> These synthetic samples are the only emails the
+              AI features will read. Pasted or edited emails are never sent to a model.
+            </p>
+            <div class="row-actions">
+              {demos.map((d) => (
+                <button
+                  type="button"
+                  key={d.id}
+                  class="secondary"
+                  data-demo-sample={d.id}
+                  disabled={busy}
+                  onClick={() => loadDemo(d)}
+                >
+                  Load {d.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </form>
     </details>
   );
@@ -170,6 +202,7 @@ export function App({ api }: { api: Api }) {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [health, setHealth] = useState<Health | undefined>();
   const [brands, setBrands] = useState<BrandInfo[]>([]);
+  const [demos, setDemos] = useState<DemoSample[]>([]);
   const session = useSession(api, route.id);
   const { state } = session;
 
@@ -182,6 +215,7 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     api.health().then(setHealth, () => undefined);
     api.brands().then(setBrands, () => undefined);
+    api.demoSamples().then(setDemos, () => undefined);
   }, [api]);
 
   // the address names the analysis: follow it when it changes (Back button, a pasted link)
@@ -205,6 +239,10 @@ export function App({ api }: { api: Api }) {
     markOk: session.markOk,
     clearOk: session.clearOk,
     apply: session.apply,
+    offers: analysis?.guided ?? [],
+    guidedFix: session.guidedFix,
+    subject: analysis?.input.subject ?? "",
+    changeSubject: session.changeSubject,
   };
 
   const needAnalysis = (
@@ -267,6 +305,7 @@ export function App({ api }: { api: Api }) {
               busy={state.starting || state.busy}
               open={!analysis}
               brands={brands}
+              demos={demos}
               onAnalyze={(i) => void analyze(i)}
               onClear={() => {
                 session.reset();
@@ -292,6 +331,7 @@ export function App({ api }: { api: Api }) {
                 <MarkedOk analysis={analysis} actions={actions} />
                 <Breakdown analysis={analysis} />
                 <Warnings analysis={analysis} patches={state.patches} actions={actions} />
+                <Explanations analysis={analysis} />
                 <div class="two-up">
                   <HtmlView analysis={analysis} />
                   <Preview analysis={analysis} />

@@ -56,12 +56,19 @@ export function renderReport(a: Analysis): string {
     })
     .join("");
 
-  const changes = applied
-    .map(
-      (p) =>
-        `<tr><td>${e(p.reason)}</td><td><pre>${e(p.expected)}</pre></td><td><pre>${e(p.replacement)}</pre></td><td>${e(p.risk)}</td></tr>`,
-    )
-    .join("");
+  const changes =
+    a.inputChanges
+      .map(
+        (c) =>
+          `<tr><td>Subject line changed</td><td><pre>${e(c.before ?? "(no subject)")}</pre></td><td><pre>${e(c.after)}</pre></td><td>low</td></tr>`,
+      )
+      .join("") +
+    applied
+      .map(
+        (p) =>
+          `<tr><td>${e(p.reason)}</td><td><pre>${e(p.expected)}</pre></td><td><pre>${e(p.replacement)}</pre></td><td>${e(p.risk)}</td></tr>`,
+      )
+      .join("");
 
   const links = a.links
     .map(
@@ -85,6 +92,7 @@ export function renderReport(a: Analysis): string {
 <div class="banner ${go ? "go" : "nogo"}">${go ? "GO" : "NO-GO"}</div>
 <p>${e(a.summary.headline)}</p>
 <ul>${a.summary.points.map((p) => `<li>${e(p)}</li>`).join("")}</ul>
+${a.summary.notes.length > 0 ? `<h2>Before you send</h2><ul>${a.summary.notes.map((n) => `<li>${e(n)}</li>`).join("")}</ul>` : ""}
 <h2>By category</h2>
 <table><tr><th>Category</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>${categories}</table>
 <h2>Blockers</h2>

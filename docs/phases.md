@@ -24,8 +24,9 @@ Built on branch `phase2-breadth` (see `docs/acceptance.md`, "Phase 2 exit gate")
 - [x] **P2-A Per-brand rulesets**: every threshold is a brand setting; phrase lists; rule controls (disable, lower, never raise; the unsubscribe rule is locked); every file in `config/brands` is a ruleset; a brand picker on the Analyze page; `docs/brand-rulesets.md`.
 - [x] **P2-B Accessibility depth and clipping**: contrast with inherited colors, transparency, hsl and all named colors; font sizes in every unit; large-text rule; Gmail clipping that says what is lost; a contrast corpus checked against an independent calculation.
 - [x] **P2-C Copy depth**: more address formats, more leftover-text patterns (also in the subject, preheader and alt text), more spam signals; hostile-input timing tests and four slow spots fixed.
-- [ ] Fast-follow LLM (needs an approved local model, question Q3): screen-reader transcript, AMPscript explainer, subject/preheader variants, natural-language brand rules
-- [ ] Guided fixes and deterministic advisory heuristics (need the owner's approval, questions Q1 and Q2)
+- [x] **Hosted-model demo mode (ADR-006 amended, owner decision 2026-12-02)**: demo-only `hosted-demo` provider, synthetic-sample gate, AI review and AMPscript explainer, `npm run demo:ai`.
+- [ ] Remaining LLM fast-follow (screen-reader transcript, subject/preheader variants, natural-language brand rules); real email needs an approved local model (Q3)
+- [x] **Guided fixes ("Fix with your value", Q1/Q9)**: a typed web address (empty, placeholder or staging links), image description (missing or file-name alt text) or new subject line becomes an exact, previewed, final edit; the subject change is recorded as an input change. Deterministic advisory heuristics moved to Phase 3 (Q2).
 
 ## Phase 3
 - [ ] Later LLM (only with an approved local model): ask-the-report chat, override learning, reviewer handoff note

@@ -15,7 +15,7 @@ Setup: `npm run demo` (or `start-demo.cmd` in the bundle), then open `http://127
 4. **Not every link problem is a blocker (1 min).** Scroll to the link results: the blocked site is
    "could not be verified", not a blocker; the soft 404 and the redirect to another domain are
    warnings. Say why: false alarms are the failure mode of linters.
-5. **Fix (1 min).** Press Preview fix, then Fix on the main button's link. The blocker leaves the list
+5. **Fix (1 min).** Press Preview fix, then Fix on the main button's link. For a blocker that says "No automatic fix" the row now has Fix with your value: type the right web address or image description, Preview shows the exact before and after, Apply makes it final. The blocker leaves the list
    and the counts update. Open Applied changes: the exact before and after, in order, and the line
    "Applied fixes are final. There is no undo."
 6. **The protected code (1 min).** In the HTML pane find the AMPscript block and the Outlook
@@ -26,7 +26,12 @@ Setup: `npm run demo` (or `start-demo.cmd` in the bundle), then open `http://127
    the banner flips to GO. "A person decided, and the report says so."
 9. **Export (30 s).** Press Export report: the verdict, summary, notes and applied changes in one
    self-contained page with no scripts and no remote assets.
-10. **Offline (30 s).** Open `/raw`: the same JSON the screens read. Finish with the offline claims:
+10. **AI demo (optional, 3 min; start with `npm run demo:ai`).** Press Load Spring Sale, then Analyze.
+    The advisory stage runs a real model. Show the AI-suggested findings (a badge, warning at most)
+    and "What the AMPscript does": plain-English readings of the discount logic. Then edit one word
+    of the sample and analyze again: the stage reads "skipped". Say: "only these synthetic samples
+    can ever reach a hosted model; real email never does, and the model never decides GO or NO-GO."
+11. **Offline (30 s).** Open `/raw`: the same JSON the screens read. Finish with the offline claims:
     no model, no cloud, no telemetry; link checking is off unless the owner turns it on twice.
 
 Questions to expect: "Can it use an AI model?" (Not in Phase 1: any hosted model keeps prompts, which

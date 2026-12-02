@@ -28,6 +28,13 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Live link checking stays available as an opt-in mode that is off by default (owner confirmed, 2026-12-01). It needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`, sends URLs (never email content) to the hosts named in the email, and is never enabled in a shipped config.
 - Offline LLM inference without any local model is not possible; the options and where each task stands are in SPEC section 10. For now: no LLM.
 
+## Decided 2026-12-02: hosted-model demo mode (owner, ADR-006 amended)
+- The owner approved showing real LLM inference in the demo, using scaffolded HTML and AMPscript with no sensitive data. This narrowly reverses "no hosted model, ever".
+- Guards (all in code): only the exact content of the shipped synthetic samples (exact-content allowlist from `fixtures/demo/`) can be sent; the demo config is separate from the shipped one and needs `acknowledgeEgress: true`; the key is the `OPENROUTER_API_KEY` environment variable only; one `fetch` in `src/network/`, no SDK; model output stays advisory (warning cap, span-verified, schema-validated, never touches the verdict).
+- Accepted risk: free endpoints may retain and train on prompts. Acceptable only because non-synthetic content cannot reach them.
+- Unchanged: the shipped build is offline (`stub`), Q2 deterministic heuristics are Phase 3, and a local model remains the route for real email.
+- Alternative rejected: a marker comment in the HTML to mark content "synthetic" (anyone can add it to real email).
+
 ## My call (assumed by the design author; confirm before relying on them)
 - Undo for applied changes. **Superseded: no undo (see above).**
 - TypeScript/Node, in-memory state.
@@ -217,3 +224,18 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Tokenized sample values per brand: none exist yet. The builder invents synthetic ones (fake data only) in the example brand's `tokenSampleValues`. _(My call, from owner permission.)_
 - UTM parameters and campaign pattern: no fixed set or pattern. The builder invents defaults: `utm_source`, `utm_medium`, `utm_campaign` required, campaign pattern `^[a-z0-9_]+$` (already in `config/brands/example-brand.json`). _(My call, from owner permission.)_
 - **Decided:** an apex link that lands on a live page is only a Review warning (LINK-002) for the SFMC use case. (Moved from the open list.)
+
+## My call, Phase 2 hosted demo (review fixes, 2026-12-02; confirm or overrule)
+- **The samples folder is owner-controlled.** The gate trusts whatever `.html` files sit in `fixtures/demo/`: anything you put there becomes sendable to the hosted model and is offered on the Analyze page. I chose this over a pinned hash manifest because you said you would scaffold your own demo files; the cost is that dropping a real email in that folder would send it. Keep only synthetic files there. The offline bundle does not ship the folder.
+- **The demo address is OpenRouter over https (no port) or literal loopback.** Private-looking names (`.internal`, `.local`, 10.x, 169.254.x) are refused, because the key travels in a header and such a name could resolve publicly.
+- **An explanation span covers exactly one AMPscript block or call** (one opener, one closer), and the "explanations" event is sent under the same lock that saves them, so a fix cannot leave a stale one on screen.
+- **The AI stage reads "done" when either the review or the explainer ran.** A review that failed while the explainer worked still shows "done"; the server log carries both reasons.
+
+## My call, Phase 2 guided fixes (2026-12-02; confirm or overrule)
+- **A guided fix is an ordinary patch.** The person types a value; the engine builds one exact `(start, end, replacement)` edit of the ORIGINAL text (`packages/engine/src/guided/guided.ts`) and the server stores it as a proposed patch. Preview, conflict detection, the protected-region guard and "final once applied" are the existing ones, so there is no second way to edit HTML.
+- **Which findings:** LINK-003 (empty or placeholder link) and LINK-005 (staging link) take a web address; IMG-001 (no alt) and IMG-002 (file-name alt) take a description; SUBJ-001 and SUBJ-002 take a new subject. Preheader and button text are not offered (see `phase2-open-questions.md`).
+- **The whole attribute is replaced** (`href="..."`, `alt="..."`, or an inserted ` alt="..."`) so a valueless or unquoted attribute cannot make the edit ambiguous. Values are checked first: web addresses must be https, in the `www` form, public, with no spaces, quotes, angle brackets, control characters, user names or `%%`; alt text is 1 to 125 characters with no quotes, angle brackets, `%%`, file-like words or generic words; `&` in alt text is written as `&amp;`.
+- **Refused near code:** if the attribute being replaced overlaps AMPscript, a token or an Outlook conditional, the edit is refused with a plain reason, not attempted.
+- **One live proposal per finding.** A new typed value dismisses the earlier guided proposal for that finding; the same value reuses it.
+- **The subject is not HTML**, so it is not a patch. Changing it replaces `input.subject`, records `{field, before, after, at}` in `inputChanges` (shown on Applied changes and in the export), and re-runs the checks. Like every applied change it is final.
+- **The offers are listed in `analysis.guided`**, computed from the open rule findings; AI findings never get one.

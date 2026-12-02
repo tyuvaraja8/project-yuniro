@@ -1,0 +1,280 @@
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type Running } from "./main.js";
+
+/**
+ * Demo mode, end to end, against a local fake model server (no real service is contacted).
+ * ADR-006 amended: only the shipped synthetic samples may ever be sent.
+ */
+
+const repo = process.cwd();
+const KEY = "sk-test-NEVER-REAL-9876543210";
+
+const running: Running[] = [];
+const temps: string[] = [];
+let fake: Server | undefined;
+afterEach(async () => {
+  for (const r of running.splice(0)) await r.close();
+  for (const t of temps.splice(0)) await rm(t, { recursive: true, force: true });
+  await new Promise<void>((r) => (fake ? fake.close(() => r()) : r()));
+  fake = undefined;
+});
+
+interface Seen {
+  count: number;
+  bodies: string[];
+}
+
+/** A fake chat endpoint that answers the review and the explainer from the request's own text. */
+async function startFake(): Promise<{ baseUrl: string; seen: Seen }> {
+  const seen: Seen = { count: 0, bodies: [] };
+  fake = createServer((req, res) => {
+    let data = "";
+    req.on("data", (c) => (data += c));
+    req.on("end", () => {
+      seen.count += 1;
+      seen.bodies.push(data);
+      const body = JSON.parse(data) as { messages: Array<{ content: string }> };
+      const prompt = body.messages.map((m) => m.content).join("\n");
+      const explain = prompt.includes("explain AMPscript");
+      const block = /%%\[[\s\S]*?\]%%/.exec(prompt)?.[0] ?? "";
+      const reply = explain
+        ? [{ quote: block, text: "Works out the member's discount rate from their tier." }]
+        : [
+            {
+              quote: 'alt="image1.jpg"',
+              message: "The hero image's alt text is a file name, not a description.",
+              confidence: "high",
+            },
+            { quote: "text that is not in the email", message: "Invented.", confidence: "high" },
+          ];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: JSON.stringify(reply) } }],
+        }),
+      );
+    });
+  });
+  await new Promise<void>((r) => fake!.listen(0, "127.0.0.1", () => r()));
+  return { baseUrl: `http://127.0.0.1:${(fake.address() as AddressInfo).port}/v1`, seen };
+}
+
+async function demoRoot(baseUrl: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "yuniro-demo-"));
+  temps.push(root);
+  await cp(join(repo, "config"), join(root, "config"), { recursive: true });
+  await writeFile(
+    join(root, "config", "models.demo.json"),
+    JSON.stringify({
+      activeProvider: "hosted-demo",
+      allowedProviders: ["stub", "hosted-demo"],
+      hostedDemo: { baseUrl, model: "example/free:free", acknowledgeEgress: true, timeoutMs: 5000 },
+    }),
+  );
+  return root;
+}
+
+const logs: Array<Record<string, unknown>> = [];
+async function go(
+  root: string,
+  demo: boolean,
+  env: Record<string, string | undefined> = { OPENROUTER_API_KEY: KEY },
+) {
+  const r = await startServer({
+    root,
+    overrides: { server: { port: 0 } },
+    log: (e) => void logs.push(e),
+    ...(demo
+      ? {
+          modelsConfig: "config/models.demo.json",
+          demoSamplesDir: join(repo, "fixtures", "demo"),
+          env,
+        }
+      : {}),
+  });
+  running.push(r);
+  return r;
+}
+
+type Created = { html: string; subject?: string; preheader?: string };
+async function analyse(base: string, input: Created) {
+  const res = await fetch(base + "/api/analyses", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  expect(res.status).toBe(201);
+  const { id } = (await res.json()) as { id: string };
+  await (await fetch(`${base}/api/analyses/${id}/events`)).text(); // ends when the analysis completes
+  return (await (await fetch(`${base}/api/analyses/${id}`)).json()) as {
+    stages: Record<string, { state: string }>;
+    findings: Array<{
+      id: string;
+      source: string;
+      severity: string;
+      message: string;
+      span: { start: number; end: number };
+    }>;
+    explanations: Array<{ span: { start: number; end: number }; text: string }>;
+    verdict: { openBlockers: string[] };
+    currentHtml: string;
+  };
+}
+
+describe("demo mode: shipped samples reach the model, nothing else does", () => {
+  it("offers the shipped samples and sends one: AI findings and AMPscript explanations arrive", async () => {
+    const { baseUrl, seen } = await startFake();
+    const r = await go(await demoRoot(baseUrl), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const samples = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      id: string;
+      html: string;
+      subject?: string;
+      preheader?: string;
+    }>;
+    expect(samples.map((s) => s.id)).toEqual(["order-update", "spring-sale"]);
+    const spring = samples.find((s) => s.id === "spring-sale")!;
+
+    const a = await analyse(base, {
+      html: spring.html,
+      subject: spring.subject!,
+      preheader: spring.preheader!,
+    });
+    expect(a.stages.llm?.state).toBe("done");
+    expect(seen.count).toBe(2); // one review, one explainer
+
+    const ai = a.findings.filter((f) => f.source === "llm");
+    expect(ai).toHaveLength(1); // the invented quote was dropped
+    expect(ai[0]!.severity).toBe("warning"); // never above a warning
+    expect(a.currentHtml.slice(ai[0]!.span.start, ai[0]!.span.end)).toBe('alt="image1.jpg"');
+
+    expect(a.explanations).toHaveLength(1);
+    const e = a.explanations[0]!;
+    expect(a.currentHtml.slice(e.span.start, e.span.end).startsWith("%%[")).toBe(true);
+    expect(e.text).toMatch(/discount/);
+
+    // the model's words never decide the verdict
+    expect(a.verdict.openBlockers).not.toContain(ai[0]!.id);
+  });
+
+  it("sends nothing for pasted or edited content: the stage is skipped and the model is never called", async () => {
+    const { baseUrl, seen } = await startFake();
+    const r = await go(await demoRoot(baseUrl), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const [spring] = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      html: string;
+      subject?: string;
+    }>;
+
+    const edited = await analyse(base, { html: spring!.html + "\n<!-- edited -->" });
+    expect(edited.stages.llm?.state).toBe("skipped");
+    expect(edited.findings.filter((f) => f.source === "llm")).toEqual([]);
+    expect(edited.explanations).toEqual([]);
+
+    const real = await analyse(base, {
+      html: '<html><body><p>Dear Jane Smith, your account 4111 1111 1111 1111</p><a href="%%unsub_center_url%%">Unsubscribe</a></body></html>',
+      subject: "Your statement",
+    });
+    expect(real.stages.llm?.state).toBe("skipped");
+
+    expect(seen.count).toBe(0);
+    expect(logs.some((l) => l.event === "advisory" && l.reason === "not-demo-sample")).toBe(true);
+  });
+
+  it("changing the subject of a sample also stops it (the whole content must match)", async () => {
+    const { baseUrl, seen } = await startFake();
+    const r = await go(await demoRoot(baseUrl), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const [spring] = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      html: string;
+    }>;
+    const a = await analyse(base, { html: spring!.html, subject: "Something else entirely" });
+    expect(a.stages.llm?.state).toBe("skipped");
+    expect(seen.count).toBe(0);
+  });
+
+  it("never lets the key into a log line or a report", async () => {
+    const { baseUrl } = await startFake();
+    const r = await go(await demoRoot(baseUrl), true);
+    const base = `http://127.0.0.1:${r.port}`;
+    const [spring] = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      html: string;
+      subject?: string;
+      preheader?: string;
+    }>;
+    const a = await analyse(base, {
+      html: spring!.html,
+      subject: spring!.subject!,
+      preheader: spring!.preheader!,
+    });
+    expect(JSON.stringify(a)).not.toContain(KEY);
+    expect(JSON.stringify(logs)).not.toContain(KEY);
+    const res = await fetch(
+      `${base}/api/analyses/${(a as unknown as { id: string }).id}/export.html`,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain(KEY);
+  });
+
+  it("warns loudly at start-up that demo mode is on", async () => {
+    const { baseUrl } = await startFake();
+    logs.length = 0;
+    await go(await demoRoot(baseUrl), true);
+    expect(
+      logs.some((l) => l.event === "warning" && String(l.message).includes("Demo mode is ON")),
+    ).toBe(true);
+    expect(logs.find((l) => l.event === "started")?.llm).toBe("hosted-demo");
+  });
+});
+
+describe("demo mode needs its own switch and its own key", () => {
+  it("refuses to start without OPENROUTER_API_KEY, and says where the key comes from", async () => {
+    const { baseUrl } = await startFake();
+    const root = await demoRoot(baseUrl);
+    for (const env of [{}, { OPENROUTER_API_KEY: "" }, { OPENROUTER_API_KEY: "   " }]) {
+      await expect(go(root, true, env)).rejects.toThrow(/OPENROUTER_API_KEY/);
+    }
+  });
+
+  it("refuses to start with no demo sample to send", async () => {
+    const { baseUrl } = await startFake();
+    const root = await demoRoot(baseUrl);
+    const empty = await mkdtemp(join(tmpdir(), "yuniro-empty-"));
+    temps.push(empty);
+    await expect(
+      startServer({
+        root,
+        overrides: { server: { port: 0 } },
+        log: () => undefined,
+        modelsConfig: "config/models.demo.json",
+        demoSamplesDir: empty,
+        env: { OPENROUTER_API_KEY: KEY },
+      }),
+    ).rejects.toThrow(/sample/i);
+  });
+
+  it("the shipped configuration is offline: no samples are offered, no model is built, the stage is skipped", async () => {
+    const { seen } = await startFake();
+    const r = await go(repo, false);
+    const base = `http://127.0.0.1:${r.port}`;
+    expect(await (await fetch(base + "/api/demo-samples")).json()).toEqual([]);
+    const a = await analyse(base, { html: "<html><body><p>Hi</p></body></html>" });
+    expect(a.stages.llm?.state).toBe("skipped");
+    expect(seen.count).toBe(0);
+    expect(logs.find((l) => l.event === "started" && l.llm === "off")).toBeDefined();
+  });
+
+  it("a demo config can not be loaded in place of the shipped one by accident: the default file is still models.json", async () => {
+    const { baseUrl } = await startFake();
+    const root = await demoRoot(baseUrl);
+    const r = await startServer({ root, overrides: { server: { port: 0 } }, log: () => undefined });
+    running.push(r);
+    const base = `http://127.0.0.1:${r.port}`;
+    expect(await (await fetch(base + "/api/demo-samples")).json()).toEqual([]);
+  });
+});

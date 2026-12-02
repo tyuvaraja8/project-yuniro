@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { Analysis, Finding } from "@yuniro/engine";
+import type { Analysis, Finding, GuidedOfferShape } from "@yuniro/engine";
 import type { PatchView } from "../api.js";
 
 export interface Actions {
@@ -7,6 +7,123 @@ export interface Actions {
   markOk(findingId: string, note: string): void;
   clearOk(findingId: string): void;
   apply(patchIds: string[]): void;
+  /** Findings the server can fix from a typed value. */
+  offers: readonly GuidedOfferShape[];
+  /** Ask the server for a previewed fix built from a typed value (nothing is applied). */
+  guidedFix(findingId: string, value: string): Promise<{ patch?: PatchView; error?: string }>;
+  /** The subject line as it stands now, for the before and after of a subject change. */
+  subject: string;
+  /** Replace the subject line (the server records the change and checks again). */
+  changeSubject(value: string): void;
+}
+
+/** The "Fix with your value" form: type, preview exactly what changes, then apply. */
+function GuidedForm({
+  offer,
+  actions,
+  onClose,
+}: {
+  offer: GuidedOfferShape;
+  actions: Actions;
+  onClose(): void;
+}) {
+  const [value, setValue] = useState("");
+  const [patch, setPatch] = useState<PatchView | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const [typedSubject, setTypedSubject] = useState<string | undefined>();
+  const [working, setWorking] = useState(false);
+
+  const preview = async (): Promise<void> => {
+    if (value.trim() === "" || working) return;
+    if (offer.kind === "subject") {
+      // the subject is not part of the HTML, so there is no patch to ask for: show old and new here
+      setTypedSubject(value.trim());
+      setError(undefined);
+      return;
+    }
+    setWorking(true);
+    const r = await actions.guidedFix(offer.findingId, value.trim());
+    setWorking(false);
+    if (r.patch) {
+      setPatch(r.patch);
+      setError(undefined);
+    } else {
+      setError(r.error ?? "That value could not be used.");
+    }
+  };
+
+  if (typedSubject !== undefined) {
+    return (
+      <div class="guided-preview">
+        <p class="reason">Replace the subject line with the one you typed.</p>
+        <pre class="before">{actions.subject || "(no subject)"}</pre>
+        <pre class="after">{typedSubject}</pre>
+        <div class="row-actions">
+          <button
+            type="button"
+            disabled={actions.busy}
+            onClick={() => actions.changeSubject(typedSubject)}
+          >
+            Apply
+          </button>
+          <button type="button" class="secondary" onClick={() => setTypedSubject(undefined)}>
+            Change value
+          </button>
+        </div>
+        <p class="muted">Applied changes are final. There is no undo.</p>
+      </div>
+    );
+  }
+  if (patch) {
+    return (
+      <div class="guided-preview">
+        <p class="reason">{patch.reason}</p>
+        <pre class="before">{patch.preview.before || "(nothing)"}</pre>
+        <pre class="after">{patch.preview.after || "(removed)"}</pre>
+        <div class="row-actions">
+          <button type="button" disabled={actions.busy} onClick={() => actions.apply([patch.id])}>
+            Apply
+          </button>
+          <button type="button" class="secondary" onClick={() => setPatch(undefined)}>
+            Change value
+          </button>
+        </div>
+        <p class="muted">Applied fixes are final. There is no undo.</p>
+      </div>
+    );
+  }
+  return (
+    <form
+      class="guided-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void preview();
+      }}
+    >
+      <label>
+        {offer.label}
+        <input
+          value={value}
+          onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+          spellcheck={false}
+        />
+      </label>
+      <p class="muted">{offer.hint}</p>
+      {error && (
+        <p role="alert" class="error">
+          {error}
+        </p>
+      )}
+      <div class="row-actions">
+        <button type="submit" disabled={working || value.trim() === ""}>
+          Preview
+        </button>
+        <button type="button" class="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
 }
 
 const proposedFor = (f: Finding, patches: readonly PatchView[]): PatchView[] =>
@@ -28,6 +145,8 @@ function FindingRow({
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [previewing, setPreviewing] = useState(false);
+  const [guiding, setGuiding] = useState(false);
+  const offer = actions.offers.find((o) => o.findingId === finding.id);
   const fixes = proposedFor(finding, patches);
   const ai = fixes.some((p) => p.origin === "llm");
 
@@ -79,7 +198,12 @@ function FindingRow({
             Apply AI-suggested fix
           </button>
         )}
-        {fixes.length === 0 && finding.severity !== "info" && (
+        {offer && !guiding && fixes.length === 0 && (
+          <button type="button" disabled={actions.busy} onClick={() => setGuiding(true)}>
+            Fix with your value
+          </button>
+        )}
+        {fixes.length === 0 && !offer && finding.severity !== "info" && (
           <span class="muted">No automatic fix</span>
         )}
         {!asking && finding.source !== "llm" && (
@@ -93,6 +217,10 @@ function FindingRow({
           </button>
         )}
       </div>
+
+      {offer && guiding && (
+        <GuidedForm offer={offer} actions={actions} onClose={() => setGuiding(false)} />
+      )}
 
       {asking && (
         <form

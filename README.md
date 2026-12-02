@@ -5,7 +5,7 @@ ranked list of blockers, and fixes applied as exact, reviewable text edits. The 
 is [SPEC.md](SPEC.md); project rules are in [CLAUDE.md](CLAUDE.md); decisions are in
 [docs/decisions.md](docs/decisions.md); progress is in [docs/phases.md](docs/phases.md).
 
-**The product runs completely offline.** No email content, URL, telemetry or model prompt leaves the machine: no online LLM, no cloud store, no cloud host (ADR-006 in SPEC.md). Live link checking is an opt-in mode and is off in the shipped `config/app.json`.
+**The product runs completely offline by default.** No email content, URL, telemetry or model prompt leaves the machine: no cloud store, no cloud host (ADR-006 in SPEC.md). Live link checking is an opt-in mode and is off in the shipped `config/app.json`. For demos only, an opt-in hosted-model mode can send the shipped synthetic samples (nothing else) to a free hosted model; it is off in every shipped config (ADR-006 amendment, 2026-12-02).
 
 **Status:** milestones M1 (engine core) and M2 (deterministic rules, verdict, ranking, overrides)
 are built. The engine runs all 33 rules over an email and returns a verdict, ranked blockers and
@@ -77,6 +77,22 @@ network request. Open `http://127.0.0.1:3100/`:
 `npm run demo` starts the same server with the broken sample's recorded link results
 (`config/demo.app.json`), so the sample shows a redirect, a soft 404 and a link that could not be
 verified. Link checking stays off in the shipped `config/app.json`.
+
+### AI demo (optional, synthetic samples only)
+
+`npm run demo:ai` starts the demo server with a hosted model switched on (ADR-006, amended
+2026-12-02). Only the shipped synthetic samples in `fixtures/demo/` can ever be sent to it; pasted or
+edited email is refused in code and the AI stage reads "skipped". It adds an AI review (findings
+tagged AI-suggested, capped at warning, never part of the verdict) and a plain-English explanation of
+each AMPscript block.
+
+1. Put a free OpenRouter key in `.env` as `OPENROUTER_API_KEY=...` (see `.env.example`; `.env` is
+   git-ignored), or set it in the shell: `$env:OPENROUTER_API_KEY = "..."`.
+2. Check that the model named in `config/models.demo.json` is still free on OpenRouter, or change it.
+3. `npm run demo:ai`, then use **Load Spring Sale** or **Load Order Update** on the Analyze page.
+
+Free hosted models may keep and train on prompts. That is acceptable here only because nothing but
+the synthetic samples can reach them. The offline bundle never includes the demo config or samples.
 
 `http://127.0.0.1:3100/raw` is the raw data page: the same JSON the screens read, unstyled, for
 telling a screen bug from a backend bug.

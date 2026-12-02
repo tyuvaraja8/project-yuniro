@@ -6,7 +6,7 @@ A pre-send gate for finished SFMC (Salesforce Marketing Cloud) marketing email H
 
 SFMC is the first platform, delivered through a profile system so other platforms can be added later. This is a demo-first build that must be integrable later.
 
-**The product runs completely offline (ADR-006).** No email content, URL, telemetry or model prompt leaves the machine: no online LLM or router, no cloud store, no cloud host. Live link checking is the only feature that could touch the network, and it is an opt-in mode that is off in the shipped configuration.
+**The product runs completely offline by default (ADR-006, amended 2026-12-02).** No email content, URL, telemetry or model prompt leaves the machine: no cloud store, no cloud host, no model call. Two opt-in switches can touch the network, and both are off in the shipped configuration: live link checking, and the **hosted-model demo mode**, which may send only the shipped synthetic demo samples (never pasted or real email) to a hosted model so the AI features can be shown.
 
 **The full specification is `SPEC.md`. It is the source of truth.** Start with section 21 (build guide), then read the sections it points to. Reference data is in Appendices A to E.
 
@@ -44,7 +44,7 @@ SFMC is the first platform, delivered through a profile system so other platform
   - `src/checks/` deterministic checks (one file per check family)
   - `src/network/` link-checker port (modes off, recorded, live), fetcher, redirect chains, landing-page capture, cache. **The only place a socket may be opened.**
   - `src/profiles/` platform profiles (`sfmc` first)
-  - `src/llm/` advisory seam: provider config guard and stub provider. No online provider exists or may be added.
+  - `src/llm/` advisory seam: provider config guard, stub provider, and the demo gate (synthetic-sample allowlist). The hosted client itself lives in `src/network/`.
   - `src/verdict/` verdict and ranking
 - `apps/server/`: thin self-hosted Node API layer: HTTP API, streaming progress, HTML export, serves the static UI. The only code that knows the server.
 - `apps/web/`: polished UI plus the plain raw-data page. Both read the same JSON API.
@@ -92,7 +92,7 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 ### Offline (ADR-006)
 17. Only `src/network/` may import a network or process module (`http`, `https`, `net`, `dns`, `tls`, `child_process`, `undici`, `axios`, `ws`, ...) or call `fetch`. An architecture test and an ESLint rule enforce it. `analyze()`, `checks/`, `verdict/`, `parser/`, `patch/`, `schema/` and `profiles/` stay pure.
 18. Link checking is off by default. `live` mode needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`; never enable it in a shipped config or a test that is not against a local server. An egress test blocks every network primitive over the full flow and must stay green.
-19. No online LLM, router or hosted model, ever. `config/models.json` allows only `stub` (and later a `local` provider on loopback or a private address). Do not add OpenRouter, Anthropic API, OpenAI, Hugging Face or any other hosted client, SDK or key.
+19. Hosted models are demo-only (ADR-006 amended). The shipped `config/models.json` stays `stub`. The `hosted-demo` provider needs its own config file passed on purpose, `acknowledgeEgress: true`, and a key read from the `OPENROUTER_API_KEY` environment variable (never a file, never logged, never printed). It may send **only the exact content of the shipped synthetic samples** (an exact-content allowlist built from `fixtures/demo/`); any other content is refused in code, not in the UI, and the stage reads "skipped". The hosted client lives in `src/network/` only. No SDK: one `fetch` call. A `local` provider on loopback or a private address remains the route for real email.
 20. No remote assets in the UI or the export: no CDN, web fonts, analytics or remote images. The preview frame blocks all remote loads.
 
 ## Vocabulary (use exactly these)
@@ -106,12 +106,12 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 
 ## LLM provider
 
-There is no LLM in Phase 1 (ADR-006). `config/models.json` is `"activeProvider": "stub"` with `allowedProviders: ["stub"]`, and the schema rejects every online provider and any non-private address. Everything is built and tested with the stub and recorded link results, so no milestone needs network access. Whether a locally hosted model is ever added is the owner's later decision (SPEC section 10). There are no API keys anywhere in this project.
+The shipped `config/models.json` is `"activeProvider": "stub"` with `allowedProviders: ["stub"]`. The demo mode uses a separate `config/models.demo.json` (`hosted-demo`, free models, synthetic samples only; see rule 19). Everything is built and tested with the stub and a local fake server, so `npm run check` makes no outside call. Free hosted models may keep and train on prompts: that is accepted only because nothing but synthetic content can reach them. Whether a locally hosted model is added for real email is the owner's later decision (SPEC section 10). No key is ever stored in the repo.
 
 ## Environment
 
 - Deploy target: a self-hosted offline bundle, one Node.js process on the owner's machine or inside the owner's network (SPEC section 20). No Vercel, Upstash or other cloud service.
-- No environment variables are required and no secrets exist. Settings live in `config/app.json`.
+- No environment variable is required to run the product. The only one the project ever reads is the optional `OPENROUTER_API_KEY`, and only in demo mode. Settings live in `config/app.json`.
 - Never edit `.env`, lockfiles by hand, or `docs/source/`.
 
 ## Working agreement

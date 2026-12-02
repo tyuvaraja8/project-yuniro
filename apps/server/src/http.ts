@@ -366,6 +366,11 @@ export function createApp(options: AppOptions): App {
       return "GET /api/brands";
     }
 
+    if (method === "GET" && parts.length === 2 && parts[1] === "demo-samples") {
+      send(res, 200, service.listDemoSamples());
+      return "GET /api/demo-samples";
+    }
+
     if (parts[1] !== "analyses") throw new HttpError(404, { error: "not_found" });
 
     if (method === "POST" && parts.length === 2) {
@@ -402,6 +407,23 @@ export function createApp(options: AppOptions): App {
         "Content-Disposition": 'inline; filename="email-preflight-report.html"',
       });
       return "GET /api/analyses/:id/export.html";
+    }
+    if (
+      method === "POST" &&
+      rest[0] === "findings" &&
+      rest.length === 3 &&
+      rest[2] === "guided-fix"
+    ) {
+      const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;
+      if (typeof value !== "string") throw invalid(["value"]);
+      send(res, 201, await service.proposeGuidedFix(id, decode(rest[1] as string), value));
+      return "POST /api/analyses/:id/findings/:findingId/guided-fix";
+    }
+    if (method === "PUT" && rest.length === 1 && rest[0] === "subject") {
+      const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;
+      if (typeof value !== "string") throw invalid(["value"]);
+      send(res, 200, await service.changeSubject(id, value));
+      return "PUT /api/analyses/:id/subject";
     }
     if (rest[0] === "overrides" && rest.length === 2) {
       const findingId = decode(rest[1] as string);

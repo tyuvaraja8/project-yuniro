@@ -4,7 +4,15 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  buildGuidedPatch,
+  GUIDED_RULES,
+  guidedOffers,
+  parse,
+  sfmcProfile,
+  validateSubject,
+  violatesProtection,
   runAdvisory,
+  runExplainer,
   type AdvisoryProvider,
   buildSummary,
   clearOverride,
@@ -16,6 +24,7 @@ import {
   type BrandInfo,
   type CreateAnalysisRequest,
   type Finding,
+  type InputChange,
   type LinkResult,
   type Patch,
   type PatchStatus,
@@ -54,6 +63,8 @@ export interface ServiceDeps {
   /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
   advisory?: AdvisoryProvider;
   advisoryTimeoutMs?: number;
+  /** The shipped synthetic samples, offered to the screens in demo mode (empty otherwise). */
+  demoSamples?: DemoSample[];
   now?: () => number;
   newId?: () => string;
   /** Structured log lines: ids, stages and durations only, never email content. */
@@ -95,9 +106,23 @@ export interface AnalysisService {
   listPatches(id: string, state?: PatchStatus): Promise<PatchView[]>;
   applyPatches(id: string, patchIds: string[]): Promise<ApplyOutcome>;
   dismissPatch(id: string, patchId: string): Promise<Patch>;
+  /** Turn a value the person typed into a proposed patch (not applied) for a finding that needs one. */
+  proposeGuidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
+  /** Replace the subject line with a typed one; recorded, and the checks run again. */
+  changeSubject(id: string, value: string): Promise<{ change: InputChange; verdict: Verdict }>;
   exportHtml(id: string): Promise<string>;
   health(): Health;
   listBrands(): BrandInfo[];
+  /** Synthetic demo samples to load into the Analyze page; empty unless demo mode is on. */
+  listDemoSamples(): DemoSample[];
+}
+
+export interface DemoSample {
+  id: string;
+  title: string;
+  html: string;
+  subject?: string;
+  preheader?: string;
 }
 
 const STAGES: StageName[] = ["parse", "static", "links", "llm", "verdict"];
@@ -182,6 +207,9 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
                 (k) => (s.input[k] ?? "").trim() === "",
               ),
             }),
+      explanations: s.explanations ?? [],
+      guided: guidedOffers(s.findings),
+      inputChanges: s.inputChanges ?? [],
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
@@ -313,23 +341,42 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         await setStage(id, "llm", { state: "running" });
         const snap = await load(id);
         const shown = snap.state?.current ?? snap.input.html;
-        const result = await runAdvisory(
-          deps.advisory,
-          {
-            html: shown,
-            ...(snap.input.subject !== undefined ? { subject: snap.input.subject } : {}),
-            ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
-          },
-          { timeoutMs: deps.advisoryTimeoutMs ?? 20_000 },
-        );
+        const request = {
+          html: shown,
+          ...(snap.input.subject !== undefined ? { subject: snap.input.subject } : {}),
+          ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
+        };
+        const timeout = { timeoutMs: deps.advisoryTimeoutMs ?? 20_000 };
+        // the review and the AMPscript explainer are independent: ask both at once
+        const [result, explained] = await Promise.all([
+          runAdvisory(deps.advisory, request, timeout),
+          runExplainer(deps.advisory, request, timeout),
+        ]);
         log({
           event: "advisory",
           id,
           state: result.state,
           count: result.findings.length,
           dropped: result.dropped,
+          explained: explained.explanations.length,
           ...(result.reason ? { reason: result.reason } : {}),
+          ...(explained.reason ? { explainReason: explained.reason } : {}),
         });
+        if (explained.explanations.length > 0) {
+          // the explanations point into the text the model was shown; drop them if it changed
+          await withLock(id, async () => {
+            const s = await load(id);
+            if ((s.state?.current ?? s.input.html) !== shown) return [];
+            s.explanations = explained.explanations;
+            await storage.save(s);
+            // announced under the same lock, so a fix cannot slip in between the save and the event
+            await emit(id, {
+              type: "explanations",
+              data: { explanations: explained.explanations },
+            });
+            return explained.explanations;
+          });
+        }
         // The answer points into the text the model was shown. If a fix changed that text while
         // it was thinking, the positions are wrong: throw the answer away.
         let kept = result.findings;
@@ -348,7 +395,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         }
         await setStage(id, "llm", {
           state:
-            result.state === "done" && (kept.length > 0 || result.findings.length === 0)
+            (result.state === "done" && (kept.length > 0 || result.findings.length === 0)) ||
+            explained.state === "done"
               ? "done"
               : "skipped",
           ms: now() - t3,
@@ -471,6 +519,100 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         .map((p) => ({ ...p, preview: { before: p.expected, after: p.replacement } }));
     },
 
+    changeSubject: (id, value) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.complete) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "The check is still running. Wait for it to finish, then change the subject.",
+          });
+        }
+        const problem = validateSubject(value);
+        if (problem !== undefined) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: problem,
+          });
+        }
+        const after = value.trim();
+        const before = s.input.subject ?? null;
+        if (after === before) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "That is already the subject line.",
+          });
+        }
+        const change: InputChange = {
+          field: "subject",
+          before,
+          after,
+          at: new Date(now()).toISOString(),
+        };
+        s.input = { ...s.input, subject: after };
+        s.inputChanges = [...(s.inputChanges ?? []), change];
+        rerun(s);
+        await storage.save(s);
+        return { change, verdict: s.verdict as Verdict };
+      }),
+
+    proposeGuidedFix: (id, findingId, value) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.state) throw notFound();
+        const finding = s.findings.find((f) => f.id === findingId && f.status === "open");
+        if (!finding) throw notFound();
+        if (GUIDED_RULES[finding.ruleId] === undefined || finding.source !== "rule") {
+          throw new ServiceError(400, { error: "invalid_input", fields: ["findingId"] });
+        }
+        const built = buildGuidedPatch(parse(s.state.original, sfmcProfile), finding, value);
+        if (!built.ok) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: built.message,
+          });
+        }
+        if (violatesProtection(built.patch, s.state.regions)) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "That part of the email is protected code, so it can not be replaced here.",
+          });
+        }
+        // one live proposal per finding: an older typed value is dismissed, the same value is reused
+        const patch = built.patch;
+        const kept = s.state.patches.map((p) =>
+          p.state === "proposed" &&
+          p.findingId === finding.id &&
+          p.id.startsWith("g-") &&
+          p.id !== patch.id
+            ? { ...p, state: "dismissed" as const, note: "Replaced by a newer value." }
+            : p,
+        );
+        const existing = kept.find((p) => p.id === patch.id);
+        if (existing?.state === "applied") {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message:
+              "That value was already applied, but the check still flags it. Try a different value.",
+          });
+        }
+        const patches = !existing
+          ? [...kept, patch]
+          : existing.state === "proposed"
+            ? kept
+            : kept.map((p) => (p.id === patch.id ? patch : p));
+        s.state = { ...s.state, patches };
+        await storage.save(s);
+        const live = patches.find((p) => p.id === patch.id) as Patch;
+        return { ...live, preview: { before: live.expected, after: live.replacement } };
+      }),
+
     applyPatches: (id, patchIds) =>
       withLock(id, async () => {
         const s = await load(id);
@@ -487,6 +629,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         }
         s.state = result.state;
         s.advisory = []; // their positions were in the text before this fix
+        s.explanations = [];
         rerun(s);
         await storage.save(s);
         return {
@@ -523,5 +666,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
 
     listBrands: () =>
       [...brands.keys()].sort().map((id) => ({ id, isDefault: id === defaultBrandId })),
+
+    listDemoSamples: () => (deps.demoSamples ?? []).map((d) => ({ ...d })),
   };
 }

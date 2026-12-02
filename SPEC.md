@@ -386,6 +386,8 @@ The fetcher requests URLs taken from untrusted email content, so it is an egress
 
 ## 10. Advisory review layer (deferred; offline only)
 
+**Amended 2026-12-02 (ADR-006).** The shipped product stays offline. For demos only, a `hosted-demo` provider may send the shipped synthetic samples (and nothing else) to a free hosted model; see ADR-006's amendment for the four guards. Everything below describes the offline default.
+
 **Owner decision, 2026-12-01 (ADR-006).** The product must run completely offline. No email content may reach any third party, and a model hosted by a third party (OpenRouter, the Anthropic API or any other router or hosted endpoint) retains prompts, which is against the owner's terms. Phase 1 therefore ships **without an LLM stage**. The advisory layer keeps its seam so a locally hosted model can be added later with the owner's approval, but nothing in Phase 1 calls a model.
 
 ### What Phase 1 contains
@@ -588,7 +590,7 @@ Six decisions shape the system; four are recorded in full below. Deciders for al
 | ADR-003 | LLM is advisory; the verdict is deterministic | Proposed | LLM-in-the-loop verdict; LLM-only review |
 | ADR-004 | Server-Sent Events for progress | Proposed | WebSockets; polling only |
 | ADR-005 | Session state in Redis behind a storage interface, because Vercel functions share no memory | **Superseded by ADR-006** | In-memory state; browser-held state; a separate Node host |
-| ADR-006 | The product runs completely offline: self-hosted, no cloud services, no online model, live link checks opt-in | Accepted (owner decision, 2026-12-01) | Cloud design with privacy flags; offline default with an optional cloud LLM |
+| ADR-006 | The product runs completely offline: self-hosted, no cloud services, no online model, live link checks opt-in | Accepted (owner decision, 2026-12-01; amended 2026-12-02 for a synthetic-only hosted-model demo mode) | Cloud design with privacy flags; offline default with an optional cloud LLM |
 
 ### ADR-001: One app with a clean engine inside
 
@@ -678,7 +680,16 @@ Six decisions shape the system; four are recorded in full below. Deciders for al
 | Detection quality | Highest (LLM review, live links) | Deterministic rules only; links "not verified" unless recorded or live | Same as A when on |
 | Operations | Vercel and Upstash accounts | A Node process and a folder | Both |
 
-**Trade-offs.** Dead links are not caught unless link results are recorded or live mode is explicitly enabled, and the LLM review is gone for now. A switch that can send content to a cloud model (option C) is rejected because one misconfiguration or pasted key would break the owner's terms.
+**Trade-offs.** Dead links are not caught unless link results are recorded or live mode is explicitly enabled, and the LLM review is gone for now. A switch that can send content to a cloud model (option C) was rejected in the first version because one misconfiguration or pasted key would break the owner's terms.
+
+**Amendment, 2026-12-02 (owner decision): hosted-model demo mode.** The owner chose to show real LLM inference in the demo, using scaffolded HTML and AMPscript that contain no sensitive data. This reverses the "no hosted model, ever" line, narrowly. The product still ships offline and the shipped `config/models.json` stays `stub`. A separate demo config enables a `hosted-demo` provider (free OpenRouter models) that is bounded by four guards, all enforced in code:
+
+1. **Synthetic content only.** A request is built only if the exact content (HTML, subject and preheader) exactly matches a shipped demo sample in `fixtures/demo/`. Pasted or edited email is refused and the AI stage reads "skipped". This is stronger than a marker comment, which anyone could add to a real email.
+2. **Deliberate switch.** The demo config file must be passed on purpose, and it needs `acknowledgeEgress: true`. It is never the shipped config.
+3. **No stored key.** The key is read from the `OPENROUTER_API_KEY` environment variable only; it never reaches a file, a log, an error, the report or the export.
+4. **One door.** The only code that may call the hosted endpoint is a single `fetch` in `src/network/`; there is no SDK. Everything the model returns is treated as untrusted data: schema-validated, span-verified, capped at warning, kept away from the verdict.
+
+Free hosted endpoints may keep and train on prompts. That risk is accepted because guard 1 makes it impossible for non-synthetic content to reach them. Real email still needs a local model (section 10, option C) before any AI feature can be used on it. Options table above: this is a narrow form of option C for demo content only.
 
 **Consequences.** Easier: no accounts, no keys, no retention questions, a simple install, fast local analysis. Harder: link verification, any LLM feature, and install without internet (an offline bundle is a Phase 1 deliverable). Revisit if the owner approves a locally hosted model (section 10, option C) or an approved network for live link checks.
 
