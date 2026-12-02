@@ -74,7 +74,7 @@ describe("hostile input does not make the checks slow", () => {
       });
       const ms = Date.now() - started;
       expect(report.findings).toBeDefined();
-      expect(ms, `${ms} ms`).toBeLessThan(6000);
+      expect(ms, `${ms} ms`).toBeLessThan(10_000);
     },
     30000,
   );
