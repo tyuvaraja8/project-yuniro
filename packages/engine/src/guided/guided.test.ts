@@ -4,13 +4,7 @@ import { applyPatches } from "../patch/engine.js";
 import { parse } from "../parser/parse.js";
 import { sfmcProfile } from "../profiles/sfmc.js";
 import type { Finding } from "../schema/index.js";
-import {
-  buildGuidedPatch,
-  guidedKindOf,
-  guidedOffers,
-  GUIDED_RULES,
-  validateSubject,
-} from "./guided.js";
+import { buildGuidedPatch, guidedOffers, GUIDED_RULES, validateSubject } from "./guided.js";
 
 const page = (body: string): string =>
   `<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>${body}<p><a href="%%unsub_center_url%%">Unsubscribe</a> 1 Sample Street, Springfield 12345</p></body></html>`;

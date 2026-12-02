@@ -388,3 +388,42 @@ describe("insertionPointToOriginal: a point just before text an applied edit kep
     expect(insertionPointToOriginal(rewritten, rewritten.current.indexOf("x"))).toBeNull();
   });
 });
+
+describe("insertionPointToOriginal: a replacement that only happens to end with the original text", () => {
+  it("still puts the new insertion before that earlier edit, which applies cleanly", () => {
+    const original = "<p>ab</p>";
+    const at = original.indexOf("ab");
+    const base = createPatchState(
+      original,
+      [],
+      [
+        makePatch(original, {
+          id: "a",
+          findingId: "f",
+          start: at,
+          end: at + 2,
+          replacement: "xab",
+          reason: "r",
+          risk: "low",
+          origin: "rule",
+        }),
+      ],
+    );
+    const state = applyPatches(base, ["a"]).state; // <p>xab</p>
+    const point = insertionPointToOriginal(state, state.current.indexOf("ab"));
+    expect(point).toBe(at);
+    const ins = makePatch(original, {
+      id: "b",
+      findingId: "g",
+      start: point!,
+      end: point!,
+      replacement: "NEW",
+      reason: "r",
+      risk: "low",
+      origin: "rule",
+    });
+    const out = applyPatches({ ...state, patches: [...state.patches, ins] }, ["b"]);
+    expect(out.rejected).toEqual([]);
+    expect(out.state.current).toBe("<p>NEWxab</p>");
+  });
+});

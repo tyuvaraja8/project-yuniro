@@ -442,7 +442,13 @@ function buildInDoc(
     const tag = doc.tags.find((t) => t.start === finding.span.start && t.end === finding.span.end);
     const style = tag?.attrs.find((a) => a.name === "style" && a.value !== null);
     // the text color is the `color:` declaration itself, not background-color or border-color
-    const m = style ? /(^|;)(\s*)color(\s*:\s*)([^;!]*)/i.exec(style.value as string) : null;
+    // comments are blanked out (same length) so a `color:` inside one is never edited, and the LAST
+    // declaration wins, as it does in a browser
+    const css = style
+      ? (style.value as string).replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length))
+      : "";
+    const all = style ? [...css.matchAll(/(^|;)(\s*)color(\s*:\s*)([^;!]*)/gi)] : [];
+    const m = all.length > 0 ? all[all.length - 1] : null;
     const old = m?.[4]?.trim() ?? "";
     if (!style || !m || old === "") {
       return refuse(
@@ -505,31 +511,30 @@ function buildInDoc(
     replacement = `h${level}${doc.html.slice(openAt + name.length, closeAt)}h${level}`;
     reason = `Make this a level ${level} heading.`;
   } else if (kind === "address" || kind === "unsubscribe") {
-    // added as a paragraph just before the end of the body
-    const closing = doc.html.toLowerCase().lastIndexOf("</body");
-    if (closing < 0) {
+    // added as a paragraph just before the end of the body: the closing tag the parser found, never a
+    // text search (that could land in a script string, a comment, a longer tag name, or be shifted by
+    // letters that change length when lowercased)
+    const body = doc.tags.find((t) => t.name === "body");
+    if (!body || body.closeStart === undefined || body.closeEnd === undefined) {
       return refuse(
         "This email has no closing body tag to add the footer before. Add it in your source.",
       );
     }
-    if (doc.comments.some((c) => closing >= c.start && closing < c.end)) {
-      return refuse("The end of the email is inside a comment, so nothing can be added there.");
-    }
+    const closing = body.closeStart;
     start = closing;
     end = closing;
     if (kind === "address") {
       // The address replaces the closing tag with itself plus the paragraph, while the unsubscribe link
       // is a plain insertion at the same point. The two touch but do not overlap, so either can go in
       // first, or both together; two insertions at one point could not be ordered.
-      const closeEnd = doc.html.indexOf(">", closing);
-      if (closeEnd < 0) return refuse("The closing body tag could not be read safely.");
-      end = closeEnd + 1;
+      end = body.closeEnd;
       replacement = `<p>${escapeText(typed)}</p>${doc.html.slice(closing, end)}`;
       reason = "Add your postal address to the footer.";
     } else {
-      replacement = `<p><a href="${escapeAttr(typed)}">Unsubscribe</a></p>`;
-      reason = "Add an unsubscribe link to the footer.";
       const named = /^%%([A-Za-z0-9_]+)%%$/.exec(typed)?.[1]?.toLowerCase();
+      const target = named ? `%%${named}%%` : typed;
+      replacement = `<p><a href="${escapeAttr(target)}">Unsubscribe</a></p>`;
+      reason = "Add an unsubscribe link to the footer.";
       if (named) allowsSystemString = named;
     }
   } else if (kind === "text") {

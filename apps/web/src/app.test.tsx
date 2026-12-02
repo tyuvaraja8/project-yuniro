@@ -102,6 +102,10 @@ function fake(
       calls.push(["autoFixes"]);
       return autoAnswer;
     },
+    changePreheader: async (_id, value) => {
+      calls.push(["changePreheader", value]);
+      return { verdict: analysis.verdict };
+    },
     changeSubject: async (_id, value) => {
       calls.push(["changeSubject", value]);
       return { verdict: analysis.verdict };
@@ -1309,5 +1313,109 @@ describe("the platform picker", () => {
     );
     await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
     expect(root.textContent).toContain("Platform: generic");
+  });
+});
+
+describe("the preheader form and the field suggestions", () => {
+  const LONG =
+    "A very long preview line that keeps going and going and going well past the limit here";
+  const scenario = (suggested?: string) =>
+    makeAnalysis({
+      input: { html: "<p>Hello</p>", profile: "sfmc", llmEnabled: false, preheader: LONG },
+      findings: [
+        makeFinding("p", {
+          ruleId: "PRE-001",
+          category: "preheader",
+          severity: "warning",
+          message: "Preheader too long",
+        }),
+      ],
+      guided: [
+        {
+          findingId: "p",
+          ruleId: "PRE-001",
+          kind: "preheader",
+          label: "New preheader",
+          hint: "The preview line",
+          ...(suggested ? { suggested } : {}),
+        },
+      ],
+      verdict: { result: "go", openBlockers: [], byCategory: {} },
+    });
+
+  it("prefills the suggestion, previews old and new on the page, and applies through the preheader call only", async () => {
+    const f = fake(scenario("A shorter preview line"));
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='p']") as HTMLElement;
+    buttons(row, "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => row.querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    expect((form.querySelector("input") as HTMLInputElement).value).toBe("A shorter preview line");
+    expect(form.textContent).toMatch(/suggested/i);
+    buttons(form, "Preview")[0]!.click();
+    const preview = await waitFor(
+      () => row.querySelector(".guided-preview") as HTMLElement | null,
+      "preview",
+    );
+    expect(preview.textContent).toContain(LONG);
+    expect(preview.textContent).toContain("A shorter preview line");
+    expect(f.calls.some((c) => c[0] === "guidedFix")).toBe(false);
+    buttons(preview, "Apply")[0]!.click();
+    await waitFor(() => f.calls.some((c) => c[0] === "changePreheader"), "preheader call");
+    expect(f.calls.find((c) => c[0] === "changePreheader")).toEqual([
+      "changePreheader",
+      "A shorter preview line",
+    ]);
+    expect(f.calls.some((c) => c[0] === "changeSubject")).toBe(false);
+  });
+
+  it("starts empty when there is no suggestion", async () => {
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='p']") as HTMLElement;
+    buttons(row, "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => row.querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    expect((form.querySelector("input") as HTMLInputElement).value).toBe("");
+    expect(buttons(form, "Preview")[0]!.disabled).toBe(true);
+  });
+
+  it("the Applied changes page labels each change with the field it changed", async () => {
+    const analysis = makeAnalysis({
+      inputChanges: [
+        {
+          field: "subject",
+          before: "OLD SUBJECT",
+          after: "New subject",
+          at: "2026-12-02T00:00:00.000Z",
+        },
+        {
+          field: "preheader",
+          before: "Old preview",
+          after: "New preview",
+          at: "2026-12-02T00:01:00.000Z",
+        },
+      ],
+    });
+    const root = mount(fake(analysis).api, `#/applied?id=${ID}`);
+    const section = await waitFor(
+      () => root.querySelector(".input-changes") as HTMLElement | null,
+      "the list",
+    );
+    expect(section.textContent).toContain("Subject line changed");
+    expect(section.textContent).toContain("Preheader changed");
+    expect(section.textContent).toContain("Old preview");
+    expect(section.textContent).toContain("New preview");
+  });
+
+  it("Auto fixes is not offered when the only offers are the subject and preheader forms", async () => {
+    const root = mount(fake(scenario("A shorter preview line")).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(root, "Auto fixes")).toHaveLength(0);
   });
 });

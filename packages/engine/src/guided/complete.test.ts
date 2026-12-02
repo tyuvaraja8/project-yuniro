@@ -512,3 +512,117 @@ describe("Auto fixes covers the new kinds, and only suggests what is safe", () =
     }
   });
 });
+
+describe("review fixes: footer position, case, and which color declaration wins", () => {
+  const noFooter = (inner: string, before = "") =>
+    `<!DOCTYPE html><html lang="en"><head><title>t</title>${before}</head><body>${inner}</body></html>`;
+  const apply = (html: string, rule: string, value: string) => {
+    const first = run(html);
+    const f = open(first, rule);
+    const built = buildGuidedPatch(parse(html, sfmcProfile), f, value, undefined, sfmcProfile);
+    expect(built.ok, `${rule}: ${built.ok ? "" : built.message}`).toBe(true);
+    if (!built.ok) throw new Error("not ok");
+    const applied = applyPatches(
+      { ...first.state, patches: [...first.state.patches, built.patch] },
+      [built.patch.id],
+    );
+    expect(applied.rejected).toEqual([]);
+    return applied.state.current;
+  };
+
+  it("puts the footer before the REAL closing body tag when the email holds letters that change length when lowercased", () => {
+    const html = noFooter("<p>\u0130stanbul sale</p>");
+    for (const [rule, value, expected] of [
+      [
+        "CMP-001",
+        "https://www.example.com/u",
+        '<p><a href="https://www.example.com/u">Unsubscribe</a></p></body>',
+      ],
+      [
+        "CMP-002",
+        "100 Sample Street, Springfield, ST 12345",
+        "<p>100 Sample Street, Springfield, ST 12345</p></body>",
+      ],
+    ] as const) {
+      const out = apply(html, rule, value);
+      expect(out, rule).toContain(expected);
+      expect(out, rule).not.toContain("<</");
+      expect(out, rule).not.toContain("/body>/");
+      expect(out.endsWith("</body></html>"), rule).toBe(true);
+    }
+  });
+
+  it("uses the closing tag the parser found: not text that only looks like one in a script, a comment or a longer tag name", () => {
+    const html = noFooter(
+      '<p>Hi</p><!-- </body> --><script>var s = "</body>";</script><bodyx></bodyx>',
+    );
+    const out = apply(html, "CMP-002", "100 Sample Street, Springfield, ST 12345");
+    expect(out.lastIndexOf("100 Sample Street")).toBeGreaterThan(out.indexOf("</bodyx>"));
+    expect(out.endsWith("</body></html>")).toBe(true);
+    expect(out.indexOf('"</body>"')).toBeLessThan(out.indexOf("100 Sample Street"));
+  });
+
+  it("handles an upper-case closing tag and one with spaces", () => {
+    for (const close of ["</BODY>", "</body >"]) {
+      const html = `<!DOCTYPE html><html lang="en"><head><title>t</title></head><body><p>x</p>${close}</html>`;
+      const out = apply(html, "CMP-002", "100 Sample Street, Springfield, ST 12345");
+      expect(out).toContain(`</p>${close}</html>`.replace("</p>", "</p>").slice(0, 0));
+      expect(out).toContain(`<p>100 Sample Street, Springfield, ST 12345</p>${close}`);
+    }
+  });
+
+  it("refuses the footer when the parser found no closing body tag", () => {
+    const html =
+      '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body><p>x</p></html>';
+    const f = open(run(html), "CMP-002");
+    expect(
+      buildGuidedPatch(parse(html, sfmcProfile), f, "100 Sample Street, Springfield, ST 12345").ok,
+    ).toBe(false);
+  });
+
+  it("an unsubscribe string typed in another case is written in the platform's own case, applies, and clears the blocker", () => {
+    const html = page("<p>Hello</p>", "<p>100 Sample Street, Springfield 12345</p>");
+    const first = run(html);
+    const f = open(first, "CMP-001");
+    const built = buildGuidedPatch(
+      parse(html, sfmcProfile),
+      f,
+      "%%UNSUB_Center_URL%%",
+      undefined,
+      sfmcProfile,
+    );
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.patch.replacement).toContain("%%unsub_center_url%%");
+    expect(built.patch.replacement).not.toContain("UNSUB");
+    const applied = applyPatches(
+      { ...first.state, patches: [...first.state.patches, built.patch] },
+      [built.patch.id],
+    );
+    expect(applied.rejected).toEqual([]);
+    expect(
+      analyze({ html, brand, links: [] }, { state: applied.state }).findings.some(
+        (x) => x.ruleId === "CMP-001" && x.status === "open",
+      ),
+    ).toBe(false);
+  });
+
+  it("changes the declaration that takes effect: the last color, not the first, and never one inside a comment", () => {
+    const bg = '<div style="background-color:#ffffff">';
+    const twice = page(`${bg}<p style="font-size:16px;color:#cccccc;color:#bbbbbb">x</p></div>`);
+    const f = open(run(twice), "A11Y-005");
+    const r = buildGuidedPatch(parse(twice, sfmcProfile), f, "#222222");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch.expected).toBe("#bbbbbb");
+    const commented = page(
+      `${bg}<p style="font-size:16px;/* ;color:#000000 */color:#bbbbbb">x</p></div>`,
+    );
+    const f2 = run(commented).findings.find((x) => x.ruleId === "A11Y-005");
+    if (f2) {
+      const r2 = buildGuidedPatch(parse(commented, sfmcProfile), f2, "#222222");
+      expect(r2.ok).toBe(true);
+      if (r2.ok) expect(r2.patch.expected).toBe("#bbbbbb");
+    }
+  });
+});

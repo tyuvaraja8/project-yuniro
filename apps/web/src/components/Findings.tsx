@@ -15,6 +15,10 @@ export interface Actions {
   subject: string;
   /** Replace the subject line (the server records the change and checks again). */
   changeSubject(value: string): void;
+  /** The preheader as it stands now. */
+  preheader: string;
+  /** Replace the preheader (the server records the change and checks again). */
+  changePreheader(value: string): void;
 }
 
 /** The "Fix with your value" form: type, preview exactly what changes, then apply. */
@@ -27,15 +31,18 @@ function GuidedForm({
   actions: Actions;
   onClose(): void;
 }) {
-  const [value, setValue] = useState("");
+  // the subject and the preheader come with a suggestion the person can take or change
+  const [value, setValue] = useState(offer.suggested ?? "");
   const [patch, setPatch] = useState<PatchView | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const isField = offer.kind === "subject" || offer.kind === "preheader";
+  const fieldName = offer.kind === "preheader" ? "preheader" : "subject line";
   const [typedSubject, setTypedSubject] = useState<string | undefined>();
   const [working, setWorking] = useState(false);
 
   const preview = async (): Promise<void> => {
     if (value.trim() === "" || working) return;
-    if (offer.kind === "subject") {
+    if (isField) {
       // the subject is not part of the HTML, so there is no patch to ask for: show old and new here
       setTypedSubject(value.trim());
       setError(undefined);
@@ -55,14 +62,21 @@ function GuidedForm({
   if (typedSubject !== undefined) {
     return (
       <div class="guided-preview">
-        <p class="reason">Replace the subject line with the one you typed.</p>
-        <pre class="before">{actions.subject || "(no subject)"}</pre>
+        <p class="reason">Replace the {fieldName} with the one you typed.</p>
+        <pre class="before">
+          {(offer.kind === "preheader" ? actions.preheader : actions.subject) ||
+            `(no ${fieldName})`}
+        </pre>
         <pre class="after">{typedSubject}</pre>
         <div class="row-actions">
           <button
             type="button"
             disabled={actions.busy}
-            onClick={() => actions.changeSubject(typedSubject)}
+            onClick={() =>
+              offer.kind === "preheader"
+                ? actions.changePreheader(typedSubject)
+                : actions.changeSubject(typedSubject)
+            }
           >
             Apply
           </button>
@@ -102,6 +116,9 @@ function GuidedForm({
     >
       <label>
         {offer.label}
+        {offer.suggested !== undefined && value === offer.suggested && (
+          <span class="muted"> (suggested: change it or keep it)</span>
+        )}
         <input
           value={value}
           onInput={(e) => setValue((e.target as HTMLInputElement).value)}
@@ -226,7 +243,12 @@ function FindingRow({
       </div>
 
       {offer && guiding && (
-        <GuidedForm offer={offer} actions={actions} onClose={() => setGuiding(false)} />
+        <GuidedForm
+          key={`${offer.findingId}:${offer.kind}:${offer.suggested ?? ""}`}
+          offer={offer}
+          actions={actions}
+          onClose={() => setGuiding(false)}
+        />
       )}
 
       {asking && (
