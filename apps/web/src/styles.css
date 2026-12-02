@@ -368,3 +368,15 @@ td {
 .send-notes {
   margin-top: 8px;
 }
+
+/* Fix with your value */
+.guided-form,
+.guided-preview {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d0d4da);
+  border-radius: 4px;
+}
+.guided-form input {
+  width: 100%;
+}

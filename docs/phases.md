@@ -26,7 +26,7 @@ Built on branch `phase2-breadth` (see `docs/acceptance.md`, "Phase 2 exit gate")
 - [x] **P2-C Copy depth**: more address formats, more leftover-text patterns (also in the subject, preheader and alt text), more spam signals; hostile-input timing tests and four slow spots fixed.
 - [x] **Hosted-model demo mode (ADR-006 amended, owner decision 2026-12-02)**: demo-only `hosted-demo` provider, synthetic-sample gate, AI review and AMPscript explainer, `npm run demo:ai`.
 - [ ] Remaining LLM fast-follow (screen-reader transcript, subject/preheader variants, natural-language brand rules); real email needs an approved local model (Q3)
-- [ ] Guided fixes (approved for Phase 2: Q1 and Q9; to build). Deterministic advisory heuristics moved to Phase 3 (Q2).
+- [x] **Guided fixes ("Fix with your value", Q1/Q9)**: a typed web address (empty, placeholder or staging links), image description (missing or file-name alt text) or new subject line becomes an exact, previewed, final edit; the subject change is recorded as an input change. Deterministic advisory heuristics moved to Phase 3 (Q2).
 
 ## Phase 3
 - [ ] Later LLM (only with an approved local model): ask-the-report chat, override learning, reviewer handoff note

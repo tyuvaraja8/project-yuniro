@@ -131,6 +131,8 @@ export function makeAnalysis(over: Partial<Analysis> = {}): Analysis {
     ranking: [],
     summary: { headline: "", points: [], notes: [] },
     explanations: [],
+    guided: [],
+    inputChanges: [],
     appliedOrder: [],
     currentHtml: "<p>Hello</p>",
     ...over,

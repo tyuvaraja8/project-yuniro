@@ -208,6 +208,21 @@ export function useSession(api: Api, initialId?: string) {
           ? `${out.rejected.length} fix${out.rejected.length === 1 ? " was" : "es were"} not applied because the email changed or another fix overlaps.`
           : undefined;
       }),
+    changeSubject: (value: string) => act(async (id) => void (await api.changeSubject(id, value))),
+    guidedFix: async (
+      findingId: string,
+      value: string,
+    ): Promise<{ patch?: PatchView; error?: string }> => {
+      const id = current.current;
+      if (!id) return { error: "Run a check first." };
+      try {
+        const patch = await api.guidedFix(id, findingId, value);
+        void load(id); // the review queue now has this proposal too
+        return { patch };
+      } catch (e) {
+        return { error: messageOf(e) };
+      }
+    },
     dismiss: (patchId: string) => act(async (id) => void (await api.dismiss(id, patchId))),
     reset: () => {
       startSeq.current += 1;

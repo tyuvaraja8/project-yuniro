@@ -124,24 +124,46 @@ export function AppliedChanges({
     <section aria-label="Applied changes" class="applied">
       <h1>Applied changes</h1>
       <p class="muted">Applied fixes are final. There is no undo.</p>
-      {applied.length === 0 ? (
+      {applied.length === 0 && analysis.inputChanges.length === 0 ? (
         <p class="empty">No fixes have been applied yet.</p>
       ) : (
-        <ol class="applied-list">
-          {applied.map((p, i) => (
-            <li key={p.id} data-patch={p.id}>
-              <p class="message">
-                {i + 1}. {p.reason}
-              </p>
-              <pre class="before" aria-label="Before">
-                {p.expected || "(nothing)"}
-              </pre>
-              <pre class="after" aria-label="After">
-                {p.replacement || "(removed)"}
-              </pre>
-            </li>
-          ))}
-        </ol>
+        <>
+          {analysis.inputChanges.length > 0 && (
+            <div class="input-changes">
+              <h2>Subject line</h2>
+              <ol class="applied-list">
+                {analysis.inputChanges.map((c, i) => (
+                  <li key={`${c.at}-${i}`}>
+                    <p class="message">{i + 1}. Subject line changed.</p>
+                    <pre class="before" aria-label="Before">
+                      {c.before || "(no subject)"}
+                    </pre>
+                    <pre class="after" aria-label="After">
+                      {c.after}
+                    </pre>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {applied.length > 0 && (
+            <ol class="applied-list">
+              {applied.map((p, i) => (
+                <li key={p.id} data-patch={p.id}>
+                  <p class="message">
+                    {i + 1}. {p.reason}
+                  </p>
+                  <pre class="before" aria-label="Before">
+                    {p.expected || "(nothing)"}
+                  </pre>
+                  <pre class="after" aria-label="After">
+                    {p.replacement || "(removed)"}
+                  </pre>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
       )}
       <h2>Current HTML</h2>
       <pre class="source" tabIndex={0}>

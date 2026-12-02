@@ -75,6 +75,8 @@ export class ApiError extends Error {
 }
 
 function describe(status: number, body: Partial<ApiErrorBody> | undefined): string {
+  // a typed value that was refused comes with its own plain reason
+  if (body?.error === "invalid_input" && body.message) return body.message;
   switch (body?.error) {
     case "invalid_input":
       return body.fields?.includes("html") || body.fields?.includes("body")
@@ -104,6 +106,10 @@ export interface Api {
   health(): Promise<Health>;
   brands(): Promise<BrandInfo[]>;
   demoSamples(): Promise<DemoSample[]>;
+  /** Turn a typed value into a proposed fix (not applied). */
+  guidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
+  /** Replace the subject line (recorded; the checks run again). */
+  changeSubject(id: string, value: string): Promise<{ verdict: Verdict }>;
   sample(): Promise<Sample>;
   stream: OpenStream;
   streamUrl(id: string): string;
@@ -151,6 +157,13 @@ export function createApi(env: ApiEnv): Api {
     health: () => call("/api/health"),
     brands: () => call("/api/brands"),
     demoSamples: () => call("/api/demo-samples"),
+    changeSubject: (id, value) => call(`/api/analyses/${id}/subject`, { method: "PUT" }, { value }),
+    guidedFix: (id, findingId, value) =>
+      call(
+        `/api/analyses/${id}/findings/${enc(findingId)}/guided-fix`,
+        { method: "POST" },
+        { value },
+      ),
     sample: () => call("/sample.json"),
     stream: env.stream,
     streamUrl: (id) => `/api/analyses/${id}/events`,

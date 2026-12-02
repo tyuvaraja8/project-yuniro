@@ -239,6 +239,10 @@ export function App({ api }: { api: Api }) {
     markOk: session.markOk,
     clearOk: session.clearOk,
     apply: session.apply,
+    offers: analysis?.guided ?? [],
+    guidedFix: session.guidedFix,
+    subject: analysis?.input.subject ?? "",
+    changeSubject: session.changeSubject,
   };
 
   const needAnalysis = (

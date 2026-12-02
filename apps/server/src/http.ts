@@ -408,6 +408,23 @@ export function createApp(options: AppOptions): App {
       });
       return "GET /api/analyses/:id/export.html";
     }
+    if (
+      method === "POST" &&
+      rest[0] === "findings" &&
+      rest.length === 3 &&
+      rest[2] === "guided-fix"
+    ) {
+      const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;
+      if (typeof value !== "string") throw invalid(["value"]);
+      send(res, 201, await service.proposeGuidedFix(id, decode(rest[1] as string), value));
+      return "POST /api/analyses/:id/findings/:findingId/guided-fix";
+    }
+    if (method === "PUT" && rest.length === 1 && rest[0] === "subject") {
+      const value = ((await readJson(req, maxBody)) as { value?: unknown } | null)?.value;
+      if (typeof value !== "string") throw invalid(["value"]);
+      send(res, 200, await service.changeSubject(id, value));
+      return "PUT /api/analyses/:id/subject";
+    }
     if (rest[0] === "overrides" && rest.length === 2) {
       const findingId = decode(rest[1] as string);
       if (method === "PUT") {

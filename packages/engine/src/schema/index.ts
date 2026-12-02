@@ -203,6 +203,25 @@ export const ExplanationSchema = z.object({
 });
 export type Explanation = z.infer<typeof ExplanationSchema>;
 
+/** A finding that can be fixed by typing a value (an address, an image description). */
+export const GuidedOfferSchema = z.object({
+  findingId: z.string().min(1),
+  ruleId: z.string().min(1),
+  kind: z.enum(["url", "alt", "subject"]),
+  label: z.string(),
+  hint: z.string(),
+});
+export type GuidedOfferShape = z.infer<typeof GuidedOfferSchema>;
+
+/** A change a person made to an input that is not HTML (the subject line), kept so it can be shown. */
+export const InputChangeSchema = z.object({
+  field: z.literal("subject"),
+  before: z.string().nullable(),
+  after: z.string(),
+  at: z.string(),
+});
+export type InputChange = z.infer<typeof InputChangeSchema>;
+
 /** One open blocker's place in the ranked list, with the reason in plain English. */
 export const RankingEntrySchema = z.object({
   findingId: z.string().min(1),
@@ -227,6 +246,10 @@ export const AnalysisSchema = z.object({
   summary: SummarySchema.default({ headline: "", points: [], notes: [] }),
   /** AI explanations of AMPscript (demo mode only; empty otherwise). They never affect the verdict. */
   explanations: z.array(ExplanationSchema).default([]),
+  /** Findings that can be fixed by typing a value; the screens show a form for each. */
+  guided: z.array(GuidedOfferSchema).default([]),
+  /** Changes to inputs that are not HTML (the subject), oldest first. Applied changes are final. */
+  inputChanges: z.array(InputChangeSchema).default([]),
   /** Ids of applied patches, in the order they were applied. */
   appliedOrder: z.array(z.string()).default([]),
   currentHtml: z.string(),
@@ -252,6 +275,8 @@ export const ApplyPatchesRequestSchema = z.object({ patchIds: z.array(z.string()
 export const ApiErrorSchema = z.object({
   error: z.enum(["invalid_input", "not_found", "patch_conflict", "too_large", "forbidden"]),
   fields: z.array(z.string()).optional(),
+  /** A plain-English reason, set when a typed value was refused. */
+  message: z.string().optional(),
   conflictsWith: z.array(z.string()).optional(),
   /** Patches that could not be applied, with the reason (409). */
   rejected: z.array(z.object({ patchId: z.string(), reason: z.string() })).optional(),

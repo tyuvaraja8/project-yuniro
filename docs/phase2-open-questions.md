@@ -25,7 +25,7 @@ plain "go with your defaults" is a valid answer.
 
 | # | Answer | Status |
 | --- | --- | --- |
-| Q1, Q9 | Guided fixes in Phase 2 (not Phase 3). Scope: any value that can be swapped in cleanly (URL, alt text, subject; preheader and button text where the replacement is a plain text span). | To build |
+| Q1, Q9 | Guided fixes in Phase 2 (not Phase 3). Scope: any value that can be swapped in cleanly (URL, alt text, subject; preheader and button text where the replacement is a plain text span). | Built for URL, alt text and subject. Preheader and button text are not offered: no check produces a blocker for them that a typed value would resolve, so there is nothing to attach a form to yet. |
 | Q2 | Deterministic advisory heuristics go to Phase 3. | Deferred |
 | Q3 | Wants a hosted-LLM demo with synthetic HTML and AMPscript only. This reverses ADR-006 (Decided), so it waits for explicit confirmation. | Waiting on owner |
 | Q4 | Lower-only. | Done |

@@ -56,12 +56,19 @@ export function renderReport(a: Analysis): string {
     })
     .join("");
 
-  const changes = applied
-    .map(
-      (p) =>
-        `<tr><td>${e(p.reason)}</td><td><pre>${e(p.expected)}</pre></td><td><pre>${e(p.replacement)}</pre></td><td>${e(p.risk)}</td></tr>`,
-    )
-    .join("");
+  const changes =
+    a.inputChanges
+      .map(
+        (c) =>
+          `<tr><td>Subject line changed</td><td><pre>${e(c.before ?? "(no subject)")}</pre></td><td><pre>${e(c.after)}</pre></td><td>low</td></tr>`,
+      )
+      .join("") +
+    applied
+      .map(
+        (p) =>
+          `<tr><td>${e(p.reason)}</td><td><pre>${e(p.expected)}</pre></td><td><pre>${e(p.replacement)}</pre></td><td>${e(p.risk)}</td></tr>`,
+      )
+      .join("");
 
   const links = a.links
     .map(

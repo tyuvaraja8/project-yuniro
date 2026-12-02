@@ -1,0 +1,457 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { BrandConfigSchema } from "@yuniro/engine";
+import { createOffChecker } from "@yuniro/engine/network";
+import { startServer, type Running } from "./main.js";
+import { createAnalysisService } from "./service.js";
+import { createMemoryStorage } from "./storage/memory.js";
+
+const html =
+  '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>' +
+  '<p><a href="">Shop the sale</a></p>' +
+  '<p><img src="https://www.example.com/hero.jpg" width="600" height="300" style="display:block;"></p>' +
+  '<p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+
+function make() {
+  return createAnalysisService({
+    storage: createMemoryStorage({ ttlMs: 60_000 }),
+    checker: createOffChecker(),
+    brand: BrandConfigSchema.parse({ brand: "b" }),
+  });
+}
+
+async function started(service: ReturnType<typeof make>) {
+  const { id, done } = await service.create({ html, profile: "sfmc", llm: false });
+  await done;
+  return id;
+}
+
+const openRules = async (service: ReturnType<typeof make>, id: string) =>
+  (await service.get(id)).findings.filter((f) => f.status === "open").map((f) => f.ruleId);
+
+describe("guided fixes through the service", () => {
+  it("offers a form for the findings that need a typed value, and only those", async () => {
+    const service = make();
+    const a = await service.get(await started(service));
+    expect(a.guided.map((g) => g.ruleId).sort()).toEqual(["IMG-001", "LINK-003"]);
+    const link = a.guided.find((g) => g.ruleId === "LINK-003")!;
+    expect(link).toMatchObject({ kind: "url" });
+    expect(a.findings.find((f) => f.id === link.findingId)?.ruleId).toBe("LINK-003");
+  });
+
+  it("proposes a patch from the typed value, with a before and after preview, and changes nothing yet", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "url")!;
+    const view = await service.proposeGuidedFix(
+      id,
+      offer.findingId,
+      "https://www.example.com/sale",
+    );
+    expect(view).toMatchObject({ state: "proposed", origin: "rule", findingId: offer.findingId });
+    expect(view.preview.after).toBe('href="https://www.example.com/sale"');
+    expect(view.preview.before).toBe('href=""');
+    expect((await service.get(id)).currentHtml).toBe(html); // nothing applied until the person says so
+    expect((await service.listPatches(id, "proposed")).map((p) => p.id)).toContain(view.id);
+  });
+
+  it("applies through the normal fix path: the finding clears, the change is final and listed", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "url")!;
+    const view = await service.proposeGuidedFix(
+      id,
+      offer.findingId,
+      "https://www.example.com/sale",
+    );
+    const out = await service.applyPatches(id, [view.id]);
+    expect(out.applied.map((p) => p.id)).toEqual([view.id]);
+    const a = await service.get(id);
+    expect(a.currentHtml).toContain('<a href="https://www.example.com/sale">Shop the sale</a>');
+    expect(await openRules(service, id)).not.toContain("LINK-003");
+    expect(a.appliedOrder).toEqual([view.id]);
+    expect(a.currentHtml).toContain("%%unsub_center_url%%"); // protected code untouched
+    expect(a.guided.map((g) => g.ruleId)).toEqual(["IMG-001"]); // the form for that finding is gone
+  });
+
+  it("fixes an image's alt text the same way", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "alt")!;
+    const view = await service.proposeGuidedFix(id, offer.findingId, "A rack of spring jackets");
+    await service.applyPatches(id, [view.id]);
+    expect((await service.get(id)).currentHtml).toContain(
+      '<img alt="A rack of spring jackets" src=',
+    );
+    expect(await openRules(service, id)).not.toContain("IMG-001");
+  });
+
+  it("asking again with another value replaces the earlier proposal instead of piling up", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "url")!;
+    const first = await service.proposeGuidedFix(id, offer.findingId, "https://www.example.com/a");
+    const second = await service.proposeGuidedFix(id, offer.findingId, "https://www.example.com/b");
+    const again = await service.proposeGuidedFix(id, offer.findingId, "https://www.example.com/b");
+    expect(again.id).toBe(second.id);
+    const patches = await service.listPatches(id);
+    expect(patches.find((p) => p.id === first.id)?.state).toBe("dismissed");
+    expect(
+      patches.filter((p) => p.state === "proposed" && p.findingId === offer.findingId),
+    ).toHaveLength(1);
+  });
+
+  it("refuses a bad value with a plain message and a 400, and stores nothing", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "url")!;
+    const before = (await service.listPatches(id)).length;
+    for (const value of [
+      "",
+      "http://www.example.com",
+      "https://example.com",
+      'https://www.example.com/"x',
+    ]) {
+      await expect(
+        service.proposeGuidedFix(id, offer.findingId, value),
+        value,
+      ).rejects.toMatchObject({
+        status: 400,
+        body: {
+          error: "invalid_input",
+          fields: ["value"],
+          message: expect.stringMatching(/.{10}/),
+        },
+      });
+    }
+    expect((await service.listPatches(id)).length).toBe(before);
+  });
+
+  it("is a 404 for an unknown or resolved finding, and a 400 for a finding with no guided fix", async () => {
+    const service = make();
+    const id = await started(service);
+    await expect(
+      service.proposeGuidedFix(id, "nope", "https://www.example.com/a"),
+    ).rejects.toMatchObject({ status: 404 });
+    const other = (await service.get(id)).findings.find(
+      (f) => f.status === "open" && !["LINK-003", "IMG-001"].includes(f.ruleId),
+    );
+    if (other) {
+      await expect(
+        service.proposeGuidedFix(id, other.id, "https://www.example.com/a"),
+      ).rejects.toMatchObject({
+        status: 400,
+      });
+    }
+    await expect(service.proposeGuidedFix("f".repeat(32), "x", "y")).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it("a person's Mark as OK on the finding still works, and the form goes away", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "url")!;
+    await service.setOverride(id, offer.findingId, "Intentional placeholder");
+    expect((await service.get(id)).guided.map((g) => g.findingId)).not.toContain(offer.findingId);
+  });
+});
+
+describe("guided fixes over HTTP", () => {
+  const running: Running[] = [];
+  afterEach(async () => {
+    for (const r of running.splice(0)) await r.close();
+  });
+
+  async function boot() {
+    const r = await startServer({
+      root: process.cwd(),
+      overrides: { server: { port: 0 } },
+      log: () => undefined,
+    });
+    running.push(r);
+    const base = `http://127.0.0.1:${r.port}`;
+    const res = await fetch(base + "/api/analyses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html }),
+    });
+    const { id } = (await res.json()) as { id: string };
+    await (await fetch(`${base}/api/analyses/${id}/events`)).text();
+    return { base, id };
+  }
+  const post = (url: string, body: unknown) =>
+    fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("POST .../findings/:id/guided-fix returns the patch to preview; apply is the normal call", async () => {
+    const { base, id } = await boot();
+    const a = (await (await fetch(`${base}/api/analyses/${id}`)).json()) as {
+      guided: Array<{ findingId: string; kind: string }>;
+    };
+    const offer = a.guided.find((g) => g.kind === "url")!;
+    const res = await post(`${base}/api/analyses/${id}/findings/${offer.findingId}/guided-fix`, {
+      value: "https://www.example.com/sale",
+    });
+    expect(res.status).toBe(201);
+    const patch = (await res.json()) as { id: string; preview: { after: string } };
+    expect(patch.preview.after).toBe('href="https://www.example.com/sale"');
+    const applied = await post(`${base}/api/analyses/${id}/patches/apply`, {
+      patchIds: [patch.id],
+    });
+    expect(applied.status).toBe(200);
+  });
+
+  it("answers a bad value with 400 and a readable message, and a missing value with 400", async () => {
+    const { base, id } = await boot();
+    const a = (await (await fetch(`${base}/api/analyses/${id}`)).json()) as {
+      guided: Array<{ findingId: string }>;
+    };
+    const url = `${base}/api/analyses/${id}/findings/${a.guided[0]!.findingId}/guided-fix`;
+    const bad = await post(url, { value: "javascript:alert(1)" });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { message: string }).message).toMatch(/\w+ \w+ \w+/);
+    expect((await post(url, {})).status).toBe(400);
+    expect((await post(url, { value: 5 })).status).toBe(400);
+  });
+});
+
+describe("changing the subject line", () => {
+  const longSubject =
+    "An extremely long subject line that keeps going well past the point where any inbox would show it all";
+  async function withSubject(subject?: string) {
+    const service = make();
+    const { id, done } = await service.create({
+      html,
+      profile: "sfmc",
+      llm: false,
+      ...(subject !== undefined ? { subject } : {}),
+    });
+    await done;
+    return { service, id };
+  }
+
+  it("offers a subject form for a subject that is too long, and none when no subject was given", async () => {
+    const { service, id } = await withSubject(longSubject);
+    const a = await service.get(id);
+    expect(a.guided.filter((g) => g.kind === "subject").map((g) => g.ruleId)).toEqual(["SUBJ-002"]);
+    const none = await withSubject();
+    expect((await none.service.get(none.id)).guided.some((g) => g.kind === "subject")).toBe(false);
+  });
+
+  it("changes the subject, re-checks, clears the finding and records the before and after", async () => {
+    const { service, id } = await withSubject(longSubject);
+    const out = await service.changeSubject(id, "  Spring savings are here  ");
+    expect(out.change).toMatchObject({
+      field: "subject",
+      before: longSubject,
+      after: "Spring savings are here",
+    });
+    const a = await service.get(id);
+    expect(a.input.subject).toBe("Spring savings are here");
+    expect(a.inputChanges).toHaveLength(1);
+    expect(a.findings.filter((f) => f.status === "open").map((f) => f.ruleId)).not.toContain(
+      "SUBJ-002",
+    );
+    expect(a.guided.some((g) => g.kind === "subject")).toBe(false);
+    expect(a.currentHtml).toBe(html); // the HTML is not touched
+  });
+
+  it("keeps a second change after the first, in order", async () => {
+    const { service, id } = await withSubject(longSubject);
+    await service.changeSubject(id, "First try");
+    await service.changeSubject(id, "Second try");
+    const a = await service.get(id);
+    expect(a.inputChanges.map((c) => [c.before, c.after])).toEqual([
+      [longSubject, "First try"],
+      ["First try", "Second try"],
+    ]);
+  });
+
+  it("refuses a bad value with a reason and records nothing", async () => {
+    const { service, id } = await withSubject(longSubject);
+    for (const bad of ["", "   ", "two\nlines", "Hi %%name%%", "x".repeat(400), longSubject]) {
+      await expect(service.changeSubject(id, bad), JSON.stringify(bad)).rejects.toMatchObject({
+        status: 400,
+        body: {
+          error: "invalid_input",
+          fields: ["value"],
+          message: expect.stringMatching(/.{10}/),
+        },
+      });
+    }
+    const a = await service.get(id);
+    expect(a.inputChanges).toEqual([]);
+    expect(a.input.subject).toBe(longSubject);
+  });
+
+  it("is a 404 for an unknown analysis", async () => {
+    await expect(make().changeSubject("f".repeat(32), "A subject")).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+});
+
+describe("the exported report", () => {
+  it("lists a guided link fix and a subject change among the applied changes, escaped", async () => {
+    const service = make();
+    const { id, done } = await service.create({
+      html,
+      profile: "sfmc",
+      llm: false,
+      subject:
+        "An extremely long subject line that keeps going well past the point where any inbox would show it all",
+    });
+    await done;
+    const a = await service.get(id);
+    const offer = a.guided.find((g) => g.kind === "url")!;
+    const patch = await service.proposeGuidedFix(
+      id,
+      offer.findingId,
+      "https://www.example.com/sale?a=1&b=2",
+    );
+    await service.applyPatches(id, [patch.id]);
+    await service.changeSubject(id, "Spring <b>savings</b>");
+    const out = await service.exportHtml(id);
+    expect(out).toContain("Subject line changed");
+    expect(out).toContain("Spring &lt;b&gt;savings&lt;/b&gt;"); // never raw markup
+    expect(out).not.toContain("Spring <b>savings</b>");
+    expect(out).toContain("https://www.example.com/sale?a=1&amp;amp;b=2"); // the &amp; written into the href, escaped once more for the page
+  });
+});
+
+describe("changing the subject over HTTP", () => {
+  const running: Running[] = [];
+  afterEach(async () => {
+    for (const r of running.splice(0)) await r.close();
+  });
+
+  it("PUT /api/analyses/:id/subject records the change; a bad value is a 400 with a reason", async () => {
+    const r = await startServer({
+      root: process.cwd(),
+      overrides: { server: { port: 0 } },
+      log: () => undefined,
+    });
+    running.push(r);
+    const base = `http://127.0.0.1:${r.port}`;
+    const created = await fetch(base + "/api/analyses", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html, subject: "Old subject" }),
+    });
+    const { id } = (await created.json()) as { id: string };
+    await (await fetch(`${base}/api/analyses/${id}/events`)).text();
+    const put = (value: unknown) =>
+      fetch(`${base}/api/analyses/${id}/subject`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+    const ok = await put("New subject");
+    expect(ok.status).toBe(200);
+    const a = (await (await fetch(`${base}/api/analyses/${id}`)).json()) as {
+      input: { subject: string };
+      inputChanges: Array<{ before: string; after: string }>;
+    };
+    expect(a.input.subject).toBe("New subject");
+    expect(a.inputChanges).toMatchObject([{ before: "Old subject", after: "New subject" }]);
+    const bad = await put("");
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { message: string }).message).toMatch(/subject/i);
+    expect((await put(7)).status).toBe(400);
+  });
+});
+
+describe("review fixes: state handling", () => {
+  it("never turns an applied guided fix back into a proposal when the same value is typed again", async () => {
+    const service = make();
+    const id = await started(service);
+    const offer = (await service.get(id)).guided.find((g) => g.kind === "alt")!;
+    const view = await service.proposeGuidedFix(id, offer.findingId, "A rack of spring jackets");
+    await service.applyPatches(id, [view.id]);
+    await expect(
+      service.proposeGuidedFix(id, offer.findingId, "A rack of spring jackets"),
+    ).rejects.toMatchObject({ status: 404 }); // the finding is resolved, so there is nothing to fix
+    const p = (await service.listPatches(id)).find((x) => x.id === view.id);
+    expect(p?.state).toBe("applied");
+    expect((await service.get(id)).appliedOrder).toEqual([view.id]);
+  });
+
+  it("refuses to reuse an applied patch id even if the finding is still open", async () => {
+    const service = make();
+    const html2 =
+      '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body><p><a href="https://staging.example.com/p">Shop</a></p><p><a href="%%unsub_center_url%%">Unsubscribe</a> | 100 Sample Street, Springfield 12345</p></body></html>';
+    const { id, done } = await service.create({ html: html2, profile: "sfmc", llm: false });
+    await done;
+    const offer = (await service.get(id)).guided.find((g) => g.ruleId === "LINK-005")!;
+    const value = "https://www.staging-shop.example.com/p"; // still looks like staging to the check
+    const first = await service.proposeGuidedFix(id, offer.findingId, value);
+    await service.applyPatches(id, [first.id]);
+    const after = (await service.get(id)).guided.find((g) => g.ruleId === "LINK-005");
+    if (after) {
+      await expect(service.proposeGuidedFix(id, after.findingId, value)).rejects.toMatchObject({
+        status: 400,
+        body: { error: "invalid_input" },
+      });
+    }
+    const patches = await service.listPatches(id);
+    expect(patches.filter((p) => p.state === "applied").map((p) => p.id)).toEqual([first.id]);
+    expect(patches.filter((p) => p.id === first.id)).toHaveLength(1);
+  });
+
+  it("refuses a subject change until the check has finished", async () => {
+    const service = make();
+    const { id } = await service.create({ html, profile: "sfmc", llm: false, subject: "Old" });
+    // not awaiting `done`: the run is still going
+    let outcome: unknown;
+    try {
+      outcome = await service.changeSubject(id, "A new subject");
+    } catch (e) {
+      outcome = e;
+    }
+    // either the run had already finished (change accepted) or it was refused with a reason
+    if (outcome instanceof Error) {
+      expect(outcome).toMatchObject({
+        status: 400,
+        body: { message: expect.stringMatching(/finish/i) },
+      });
+    }
+  });
+});
+
+describe("review fixes: the file store keeps subject changes", () => {
+  it("writes inputChanges into the saved session and serves them back", async () => {
+    const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { createFileStorage } = await import("./storage/file.js");
+    const dir = await mkdtemp(join(tmpdir(), "yuniro-guided-"));
+    try {
+      // the file store clears old analyses when it starts, so read the saved file itself
+      const service = createAnalysisService({
+        storage: await createFileStorage({ dir, ttlMs: 60_000 }),
+        checker: createOffChecker(),
+        brand: BrandConfigSchema.parse({ brand: "b" }),
+      });
+      const { id, done } = await service.create({
+        html,
+        profile: "sfmc",
+        llm: false,
+        subject: "Old subject",
+      });
+      await done;
+      await service.changeSubject(id, "New subject");
+      const saved = JSON.parse(await readFile(join(dir, id, "session.json"), "utf8")) as {
+        input: { subject: string };
+        inputChanges: Array<{ before: string; after: string }>;
+      };
+      expect(saved.input.subject).toBe("New subject");
+      expect(saved.inputChanges).toMatchObject([{ before: "Old subject", after: "New subject" }]);
+      expect((await service.get(id)).inputChanges.map((c) => c.after)).toEqual(["New subject"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,6 +1,7 @@
 import type {
   AnalysisInput,
   Explanation,
+  InputChange,
   Finding,
   LinkResult,
   Override,
@@ -31,6 +32,8 @@ export interface Session {
   ranking: RankingEntry[];
   /** AI explanations of AMPscript (demo mode only). */
   explanations?: Explanation[];
+  /** Changes a person made to the subject line (not HTML), oldest first. */
+  inputChanges?: InputChange[];
   /** Findings from the advisory stage (source llm); empty while no model is configured. */
   advisory?: Finding[];
   complete: boolean;

@@ -4,6 +4,13 @@ import {
   addOverride,
   analyze,
   applyPatches,
+  buildGuidedPatch,
+  GUIDED_RULES,
+  guidedOffers,
+  parse,
+  sfmcProfile,
+  validateSubject,
+  violatesProtection,
   runAdvisory,
   runExplainer,
   type AdvisoryProvider,
@@ -17,6 +24,7 @@ import {
   type BrandInfo,
   type CreateAnalysisRequest,
   type Finding,
+  type InputChange,
   type LinkResult,
   type Patch,
   type PatchStatus,
@@ -98,6 +106,10 @@ export interface AnalysisService {
   listPatches(id: string, state?: PatchStatus): Promise<PatchView[]>;
   applyPatches(id: string, patchIds: string[]): Promise<ApplyOutcome>;
   dismissPatch(id: string, patchId: string): Promise<Patch>;
+  /** Turn a value the person typed into a proposed patch (not applied) for a finding that needs one. */
+  proposeGuidedFix(id: string, findingId: string, value: string): Promise<PatchView>;
+  /** Replace the subject line with a typed one; recorded, and the checks run again. */
+  changeSubject(id: string, value: string): Promise<{ change: InputChange; verdict: Verdict }>;
   exportHtml(id: string): Promise<string>;
   health(): Health;
   listBrands(): BrandInfo[];
@@ -196,6 +208,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
               ),
             }),
       explanations: s.explanations ?? [],
+      guided: guidedOffers(s.findings),
+      inputChanges: s.inputChanges ?? [],
       appliedOrder: (s.state?.applied ?? []).map((p) => p.id),
       currentHtml: s.state?.current ?? s.input.html,
     });
@@ -504,6 +518,100 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         .filter((p) => state === undefined || p.state === state)
         .map((p) => ({ ...p, preview: { before: p.expected, after: p.replacement } }));
     },
+
+    changeSubject: (id, value) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.complete) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "The check is still running. Wait for it to finish, then change the subject.",
+          });
+        }
+        const problem = validateSubject(value);
+        if (problem !== undefined) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: problem,
+          });
+        }
+        const after = value.trim();
+        const before = s.input.subject ?? null;
+        if (after === before) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "That is already the subject line.",
+          });
+        }
+        const change: InputChange = {
+          field: "subject",
+          before,
+          after,
+          at: new Date(now()).toISOString(),
+        };
+        s.input = { ...s.input, subject: after };
+        s.inputChanges = [...(s.inputChanges ?? []), change];
+        rerun(s);
+        await storage.save(s);
+        return { change, verdict: s.verdict as Verdict };
+      }),
+
+    proposeGuidedFix: (id, findingId, value) =>
+      withLock(id, async () => {
+        const s = await load(id);
+        if (!s.state) throw notFound();
+        const finding = s.findings.find((f) => f.id === findingId && f.status === "open");
+        if (!finding) throw notFound();
+        if (GUIDED_RULES[finding.ruleId] === undefined || finding.source !== "rule") {
+          throw new ServiceError(400, { error: "invalid_input", fields: ["findingId"] });
+        }
+        const built = buildGuidedPatch(parse(s.state.original, sfmcProfile), finding, value);
+        if (!built.ok) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: built.message,
+          });
+        }
+        if (violatesProtection(built.patch, s.state.regions)) {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message: "That part of the email is protected code, so it can not be replaced here.",
+          });
+        }
+        // one live proposal per finding: an older typed value is dismissed, the same value is reused
+        const patch = built.patch;
+        const kept = s.state.patches.map((p) =>
+          p.state === "proposed" &&
+          p.findingId === finding.id &&
+          p.id.startsWith("g-") &&
+          p.id !== patch.id
+            ? { ...p, state: "dismissed" as const, note: "Replaced by a newer value." }
+            : p,
+        );
+        const existing = kept.find((p) => p.id === patch.id);
+        if (existing?.state === "applied") {
+          throw new ServiceError(400, {
+            error: "invalid_input",
+            fields: ["value"],
+            message:
+              "That value was already applied, but the check still flags it. Try a different value.",
+          });
+        }
+        const patches = !existing
+          ? [...kept, patch]
+          : existing.state === "proposed"
+            ? kept
+            : kept.map((p) => (p.id === patch.id ? patch : p));
+        s.state = { ...s.state, patches };
+        await storage.save(s);
+        const live = patches.find((p) => p.id === patch.id) as Patch;
+        return { ...live, preview: { before: live.expected, after: live.replacement } };
+      }),
 
     applyPatches: (id, patchIds) =>
       withLock(id, async () => {

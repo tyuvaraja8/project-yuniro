@@ -12,6 +12,7 @@ const roots: HTMLElement[] = [];
 afterEach(() => {
   brandList = [{ id: "example-brand", isDefault: true }];
   demoList = [];
+  guidedAnswer = () => ({ message: "not set" });
   for (const r of roots.splice(0)) {
     render(null, r);
     r.remove();
@@ -28,6 +29,9 @@ interface Fake {
   set(analysis: Analysis, patches?: PatchView[]): void;
 }
 
+let guidedAnswer: (value: string) => PatchView | { message: string } = () => ({
+  message: "not set",
+});
 let demoList: Array<{
   id: string;
   title: string;
@@ -83,6 +87,21 @@ function fake(
     health: async () => health,
     brands: async () => brandList,
     demoSamples: async () => demoList,
+    changeSubject: async (_id, value) => {
+      calls.push(["changeSubject", value]);
+      return { verdict: analysis.verdict };
+    },
+    guidedFix: async (_id, findingId, value) => {
+      calls.push(["guidedFix", findingId, value]);
+      const answer = guidedAnswer(value);
+      if ("message" in answer)
+        throw new ApiError(400, {
+          error: "invalid_input",
+          fields: ["value"],
+          message: answer.message,
+        });
+      return answer;
+    },
     sample: async () => ({ html: "<p>sample</p>", subject: "Sub", preheader: "Pre" }),
     stream: (_url, onMessage, onError) => {
       handler = onMessage;
@@ -786,5 +805,232 @@ describe("the AI demo", () => {
     const section = await waitFor(() => root.querySelector(".explanations"), "explanations");
     expect(section.querySelector("img")).toBeNull();
     expect(section.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+});
+
+describe("guided fixes: Fix with your value", () => {
+  const offer = (findingId: string, kind: "url" | "alt" = "url") => ({
+    findingId,
+    ruleId: kind === "url" ? "LINK-003" : "IMG-001",
+    kind,
+    label: kind === "url" ? "Web address for this link" : "Describe what the image shows",
+    hint: kind === "url" ? "Starts with https://www." : "A short phrase",
+  });
+  const scenario = () => {
+    const a = makeFinding("a", { message: "Empty link" });
+    const b = makeFinding("b", { message: "Other blocker", ruleId: "TOK-001" });
+    return makeAnalysis({
+      findings: [a, b],
+      guided: [offer("a")],
+      verdict: { result: "no-go", openBlockers: ["a", "b"], byCategory: {} },
+      ranking: [
+        { findingId: "a", rank: 1, reason: "r" },
+        { findingId: "b", rank: 2, reason: "r" },
+      ],
+    });
+  };
+  const rowOf = (root: HTMLElement, id: string) =>
+    root.querySelector(`[data-finding='${id}']`) as HTMLElement;
+
+  it("shows the button only on a finding the server offered a form for", async () => {
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    expect(buttons(rowOf(root, "a"), "Fix with your value")).toHaveLength(1);
+    expect(buttons(rowOf(root, "b"), "Fix with your value")).toHaveLength(0);
+    expect(rowOf(root, "a").textContent).not.toContain("No automatic fix");
+  });
+
+  it("opens a form with the label and hint; Preview stays disabled until something is typed", async () => {
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(rowOf(root, "a"), "Fix with your value")[0]!.click();
+    const row = await waitFor(
+      () => rowOf(root, "a").querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    expect(row.textContent).toContain("Web address for this link");
+    expect(row.textContent).toContain("Starts with https://www.");
+    expect(buttons(row, "Preview")[0]!.disabled).toBe(true);
+    type(row.querySelector("input")!, "https://www.example.com/sale");
+    await flush();
+    expect(buttons(row, "Preview")[0]!.disabled).toBe(false);
+  });
+
+  it("previews exactly what will change, then applies that patch and nothing else", async () => {
+    guidedAnswer = (value) =>
+      makePatch("g-1", "a", {
+        replacement: `href="${value}"`,
+        preview: { before: 'href=""', after: `href="${value}"` },
+        reason: "Use the address you typed for this link.",
+      });
+    const f = fake(scenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(rowOf(root, "a"), "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => rowOf(root, "a").querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    type(form.querySelector("input")!, "  https://www.example.com/sale  ");
+    await flush();
+    buttons(form, "Preview")[0]!.click();
+    await waitFor(() => rowOf(root, "a").querySelector(".guided-preview"), "the preview");
+    expect(f.calls.find((c) => c[0] === "guidedFix")).toEqual([
+      "guidedFix",
+      "a",
+      "https://www.example.com/sale",
+    ]);
+    const preview = rowOf(root, "a").querySelector(".guided-preview") as HTMLElement;
+    expect(preview.textContent).toContain('href=""');
+    expect(preview.textContent).toContain('href="https://www.example.com/sale"');
+    expect(f.calls.some((c) => c[0] === "apply")).toBe(false); // nothing applied by previewing
+    buttons(preview, "Apply")[0]!.click();
+    await waitFor(() => f.calls.some((c) => c[0] === "apply"), "apply call");
+    expect(f.calls.find((c) => c[0] === "apply")).toEqual(["apply", ["g-1"]]);
+  });
+
+  it("shows the server's reason next to the box when the value is refused, and keeps what was typed", async () => {
+    guidedAnswer = () => ({ message: "The address must start with https://." });
+    const f = fake(scenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(rowOf(root, "a"), "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => rowOf(root, "a").querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    type(form.querySelector("input")!, "www.example.com");
+    await flush();
+    buttons(form, "Preview")[0]!.click();
+    const alert = await waitFor(() => form.querySelector("[role=alert]"), "the reason");
+    expect(alert.textContent).toBe("The address must start with https://.");
+    expect((form.querySelector("input") as HTMLInputElement).value).toBe("www.example.com");
+    expect(rowOf(root, "a").querySelector(".guided-preview")).toBeNull();
+    expect(f.calls.some((c) => c[0] === "apply")).toBe(false);
+  });
+
+  it("lets the person change the value after a preview, and cancel the form", async () => {
+    guidedAnswer = (value) => makePatch("g-" + value.length, "a");
+    const root = mount(fake(scenario()).api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(rowOf(root, "a"), "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => rowOf(root, "a").querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    type(form.querySelector("input")!, "https://www.example.com/a");
+    await flush();
+    buttons(form, "Preview")[0]!.click();
+    await waitFor(() => rowOf(root, "a").querySelector(".guided-preview"), "the preview");
+    buttons(rowOf(root, "a"), "Change value")[0]!.click();
+    await waitFor(() => !rowOf(root, "a").querySelector(".guided-preview"), "preview gone");
+    buttons(rowOf(root, "a"), "Cancel")[0]!.click();
+    await waitFor(() => !rowOf(root, "a").querySelector(".guided-form"), "form gone");
+    expect(buttons(rowOf(root, "a"), "Fix with your value")).toHaveLength(1);
+  });
+
+  it("uses the image wording for an alt-text offer", async () => {
+    const a = makeFinding("a", { ruleId: "IMG-001", category: "image", message: "No alt" });
+    const root = mount(
+      fake(
+        makeAnalysis({
+          findings: [a],
+          guided: [offer("a", "alt")],
+          verdict: { result: "no-go", openBlockers: ["a"], byCategory: {} },
+          ranking: [{ findingId: "a", rank: 1, reason: "r" }],
+        }),
+      ).api,
+    );
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    buttons(rowOf(root, "a"), "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => rowOf(root, "a").querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    expect(form.textContent).toContain("Describe what the image shows");
+  });
+});
+
+describe("guided fixes: the subject line", () => {
+  const SUBJECT = "An extremely long subject line that goes well past what an inbox shows";
+  const subjectScenario = () =>
+    makeAnalysis({
+      input: { html: "<p>Hello</p>", profile: "sfmc", llmEnabled: false, subject: SUBJECT },
+      findings: [
+        makeFinding("s", { ruleId: "SUBJ-002", category: "subject", message: "Subject too long" }),
+      ],
+      guided: [
+        {
+          findingId: "s",
+          ruleId: "SUBJ-002",
+          kind: "subject",
+          label: "New subject line",
+          hint: "About 50 characters",
+        },
+      ],
+      verdict: { result: "no-go", openBlockers: ["s"], byCategory: {} },
+      ranking: [{ findingId: "s", rank: 1, reason: "r" }],
+    });
+
+  it("previews the old and new subject on the page, then applies through the subject call only", async () => {
+    const f = fake(subjectScenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='s']") as HTMLElement;
+    buttons(row, "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => row.querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    type(form.querySelector("input")!, "  Spring savings are here  ");
+    await flush();
+    buttons(form, "Preview")[0]!.click();
+    const preview = await waitFor(
+      () => row.querySelector(".guided-preview") as HTMLElement | null,
+      "preview",
+    );
+    expect(preview.textContent).toContain(SUBJECT);
+    expect(preview.textContent).toContain("Spring savings are here");
+    expect(f.calls.some((c) => c[0] === "guidedFix")).toBe(false); // the subject is not an HTML patch
+    buttons(preview, "Apply")[0]!.click();
+    await waitFor(() => f.calls.some((c) => c[0] === "changeSubject"), "subject call");
+    expect(f.calls.find((c) => c[0] === "changeSubject")).toEqual([
+      "changeSubject",
+      "Spring savings are here",
+    ]);
+  });
+
+  it("refuses an empty value without calling the server", async () => {
+    const f = fake(subjectScenario());
+    const root = mount(f.api);
+    await waitFor(() => root.querySelector("[data-verdict]"), "the banner");
+    const row = root.querySelector("[data-finding='s']") as HTMLElement;
+    buttons(row, "Fix with your value")[0]!.click();
+    const form = await waitFor(
+      () => row.querySelector(".guided-form") as HTMLElement | null,
+      "form",
+    );
+    expect(buttons(form, "Preview")[0]!.disabled).toBe(true);
+  });
+
+  it("lists subject changes on the Applied changes page, with before and after", async () => {
+    const analysis = makeAnalysis({
+      inputChanges: [
+        {
+          field: "subject",
+          before: SUBJECT,
+          after: "Spring savings",
+          at: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    });
+    const root = mount(fake(analysis).api, `#/applied?id=${ID}`);
+    const section = await waitFor(
+      () => root.querySelector(".input-changes") as HTMLElement | null,
+      "the list",
+    );
+    expect(section.textContent).toContain("Subject line");
+    expect(section.textContent).toContain(SUBJECT);
+    expect(section.textContent).toContain("Spring savings");
   });
 });
