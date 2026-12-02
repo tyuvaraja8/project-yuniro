@@ -1,3 +1,4 @@
+import { isVagueLinkText } from "../checks/a11y.js";
 import { stableId } from "../checks/helpers.js";
 import { isApexHost, isPrivateOrInternalHost, parseHttpUrl } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
@@ -13,7 +14,7 @@ import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
  * Pure: nothing here reads the clock, the network or the file system.
  */
 
-export type GuidedKind = "url" | "alt" | "subject" | "fallback" | "text";
+export type GuidedKind = "url" | "alt" | "subject" | "fallback" | "text" | "linktext" | "size";
 
 /** The rules that can be fixed with a typed value, and what kind of value each takes. */
 export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
@@ -21,7 +22,13 @@ export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
   "LINK-002": "url",
   "LINK-003": "url",
   "LINK-005": "url",
+  "LINK-007": "url",
+  "LINK-008": "url",
   "LINK-009": "url",
+  "LINK-010": "url",
+  "LINK-011": "url",
+  "TXT-001": "text",
+  "A11Y-002": "linktext",
   "IMG-001": "alt",
   "IMG-002": "alt",
   "SUBJ-001": "subject",
@@ -33,8 +40,15 @@ export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
  * What a finding takes: a rule finding by its rule, an AI finding always plain wording (the person
  * writes the replacement; the AI never proposes or applies anything).
  */
-export const guidedKindOf = (f: Finding): GuidedKind | undefined =>
-  f.source === "llm" ? "text" : GUIDED_RULES[f.ruleId];
+export const guidedKindOf = (f: Finding): GuidedKind | undefined => {
+  if (f.source === "llm") return f.span.end > f.span.start ? "text" : undefined;
+  // small text and low contrast share a rule; only a font size can be fixed by typing a number
+  if (f.ruleId === "A11Y-005") return f.evidence?.kind === "font-size" ? "size" : undefined;
+  const kind = GUIDED_RULES[f.ruleId];
+  // wording in the page needs a real span; a placeholder in the subject or preheader has none
+  if (kind === "text" && f.span.end <= f.span.start) return undefined;
+  return kind;
+};
 
 export type GuidedOffer = GuidedOfferShape;
 
@@ -54,6 +68,14 @@ const COPY: Record<GuidedKind, { label: string; hint: string }> = {
   fallback: {
     label: "Text to show when this value is empty",
     hint: "For example: friend, or valued customer. Up to 100 characters, no quotes",
+  },
+  linktext: {
+    label: "What should this link say?",
+    hint: "Say where it goes, for example: Shop the spring sale. Up to 80 characters",
+  },
+  size: {
+    label: "Font size in pixels",
+    hint: "A number from 10 to 72. 14 or 16 is a good size for body text",
   },
   text: {
     label: "Your replacement wording",
@@ -173,6 +195,30 @@ function checkFallback(value: string): string | undefined {
   return undefined;
 }
 
+/** What a link should say: plain words about where it goes, not another vague phrase. */
+function checkLinkText(value: string): string | undefined {
+  if (value === "") return "Type what the link should say.";
+  if (value.length > 80) return "Keep the link text to 80 characters or fewer.";
+  if (hasControl(value)) return "The link text must be one line of plain text.";
+  if (value.includes("%%")) return "The link text can not contain personalization code (%%).";
+  if (hasInvisible(value, true))
+    return "The link text can not contain invisible or direction-changing characters.";
+  if (isVagueLinkText(value)) {
+    return "That is still vague. Say where the link goes, for example: Shop the spring sale.";
+  }
+  return undefined;
+}
+
+/** A font size in pixels: a plain number, one decimal at most. */
+function checkSize(value: string): string | undefined {
+  if (!/^\d{1,2}(\.\d)?$/.test(value)) {
+    return "Type just a number of pixels, for example 14 or 16 (no units).";
+  }
+  const n = Number(value);
+  if (n < 10 || n > 72) return "Use a size between 10 and 72 pixels.";
+  return undefined;
+}
+
 /** Replacement wording for text an AI flagged: plain words, one line, no code. */
 function checkText(value: string): string | undefined {
   if (value === "") return "Type the wording that should replace the highlighted text.";
@@ -209,7 +255,11 @@ export function buildGuidedPatch(
         ? checkAlt(typed)
         : kind === "fallback"
           ? checkFallback(typed)
-          : checkText(typed);
+          : kind === "linktext"
+            ? checkLinkText(typed)
+            : kind === "size"
+              ? checkSize(typed)
+              : checkText(typed);
   if (problem !== undefined) return refuse(problem);
 
   let start: number;
@@ -237,6 +287,37 @@ export function buildGuidedPatch(
     replacement = `%%=IIF(Empty(AttributeValue("${token.name}")), "${typed}", AttributeValue("${token.name}"))=%%`;
     reason = `Show "${typed}" when ${token.name} is empty.`;
     targetsRegion = true;
+  } else if (kind === "linktext") {
+    const link = doc.links.find(
+      (l) => l.start === finding.span.start && l.end === finding.span.end,
+    );
+    if (!link || link.content === null) {
+      return refuse(
+        "The link this finding pointed at is no longer in the email, or has no closing tag.",
+      );
+    }
+    if (/[<>]/.test(doc.html.slice(link.content.start, link.content.end))) {
+      return refuse(
+        "The words in this link sit inside other markup, so they can not be replaced here.",
+      );
+    }
+    start = link.content.start;
+    end = link.content.end;
+    replacement = escapeText(typed);
+    reason = "Use the link text you typed.";
+  } else if (kind === "size") {
+    const tag = doc.tags.find((t) => t.start === finding.span.start && t.end === finding.span.end);
+    const style = tag?.attrs.find((a) => a.name === "style" && a.value !== null);
+    const m = style ? /(font-size\s*:\s*)(\d+(?:\.\d+)?)px\b/i.exec(style.value as string) : null;
+    if (!style || !m) {
+      return refuse(
+        "The size here is not written in pixels in the element itself (it may be em, a percentage, a point size or a style block), so edit it in your source.",
+      );
+    }
+    start = style.valueStart + m.index + (m[1] as string).length;
+    end = start + (m[2] as string).length + 2;
+    replacement = `${typed}px`;
+    reason = `Make this text ${typed}px.`;
   } else if (kind === "text") {
     const block = doc.textBlocks.find((b) => within(b, finding.span));
     if (!block || finding.span.end <= finding.span.start || finding.span.end > doc.html.length) {

@@ -65,6 +65,8 @@ const HostedDemoSchema = z
     timeoutMs: z.number().int().min(1000).max(120000).default(30000),
     /** How long each model gets before the next one is asked. */
     modelTimeoutMs: z.number().int().min(2000).max(60000).default(10000),
+    /** Log a 400-character preview of each model reply (synthetic samples only), for debugging. */
+    logReplies: z.boolean().default(false),
   })
   .superRefine((h, ctx) => {
     if ((h.model === undefined) === (h.models === undefined)) {
@@ -81,6 +83,7 @@ const HostedDemoSchema = z
     acknowledgeEgress: h.acknowledgeEgress,
     timeoutMs: h.timeoutMs,
     modelTimeoutMs: h.modelTimeoutMs,
+    logReplies: h.logReplies,
     models: [...new Set(h.models ?? (h.model ? [h.model] : []))],
   }));
 

@@ -10,7 +10,8 @@
     ],
     "acknowledgeEgress": true,
     "timeoutMs": 45000,
-    "modelTimeoutMs": 10000
+    "modelTimeoutMs": 10000,
+    "logReplies": true
   },
   "models": []
 }

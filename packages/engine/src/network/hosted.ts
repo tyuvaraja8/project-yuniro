@@ -29,12 +29,39 @@ export interface HostedDemoSettings {
   modelTimeoutMs?: number;
 }
 
-/** One try of one model: which, whether it gave a usable answer, and the HTTP status if it refused. */
+/** Why a try gave nothing usable. */
+export type HostedFailure =
+  | "status" // the service answered with an error code (see `status`)
+  | "timeout" // the model used up its own time budget
+  | "no-connection" // the request never got an answer
+  | "bad-reply" // an answer came, but it was not a list the demo can read
+  | "too-large"
+  | "cancelled";
+
+/** One try of one model: which, whether it gave a usable answer, and why not if it did not. */
 export interface HostedAttempt {
   model: string;
   ok: boolean;
   status?: number;
+  reason?: HostedFailure;
 }
+
+/** A short look at one reply, for debugging the demo (synthetic samples only). Opt-in. */
+export interface HostedReply {
+  model: string;
+  /** Size of the whole HTTP reply body, in characters. */
+  chars: number;
+  /** The model's text, cut to 400 characters; or a note when there was no text. */
+  preview: string;
+  /** Why the model stopped (`stop`, `length`, ...), when it said. */
+  finish?: string;
+}
+
+const PREVIEW_CHARS = 400;
+
+/** An error that carries only a kind and, for a refusal, the HTTP status: never the reply body. */
+const failure = (kind: HostedFailure, message: string, extra: { status?: number } = {}): Error =>
+  Object.assign(new Error(message), { kind, ...extra });
 
 export interface HostedDemoOptions {
   config: HostedDemoSettings;
@@ -45,6 +72,8 @@ export interface HostedDemoOptions {
   fetchImpl?: typeof fetch;
   /** Told after each try (model name, outcome, status). Never receives content or the key. */
   onAttempt?: (attempt: HostedAttempt) => void;
+  /** Told a short preview of each reply. Off unless given; the demo config turns it on for debugging. */
+  onReply?: (reply: HostedReply) => void;
 }
 
 const MAX_REPLY_CHARS = 200_000;
@@ -109,7 +138,7 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
         body: JSON.stringify({ model, temperature: 0, messages }),
       });
     } catch {
-      throw new Error("The demo model call failed (no connection).");
+      throw failure("no-connection", "The demo model call failed (no connection).");
     }
   };
 
@@ -131,22 +160,43 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       // only the number is kept, so a caller can log it; the reply body is never read or passed on
-      throw Object.assign(new Error(`The demo model call failed (status ${response.status}).`), {
+      throw failure("status", `The demo model call failed (status ${response.status}).`, {
         status: response.status,
       });
     }
     const text = await response.text();
-    if (text.length > MAX_REPLY_CHARS) throw new Error("The demo model reply was too large.");
+    if (text.length > MAX_REPLY_CHARS) {
+      throw failure("too-large", "The demo model reply was too large.");
+    }
     let content: unknown;
+    let finish: string | undefined;
     try {
       const body = JSON.parse(text) as {
-        choices?: Array<{ message?: { content?: unknown } }>;
+        choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown } }>;
       };
       content = body.choices?.[0]?.message?.content;
+      const f = body.choices?.[0]?.finish_reason;
+      if (typeof f === "string") finish = f.slice(0, 40);
     } catch {
-      throw new Error("The demo model reply was not understood.");
+      options.onReply?.({
+        model,
+        chars: text.length,
+        preview: "(the reply was not valid JSON)",
+      });
+      throw failure("bad-reply", "The demo model reply was not understood.");
     }
-    if (typeof content !== "string") throw new Error("The demo model reply was not understood.");
+    options.onReply?.({
+      model,
+      chars: text.length,
+      preview:
+        typeof content === "string" && content !== ""
+          ? content.slice(0, PREVIEW_CHARS)
+          : "(the model sent no text)",
+      ...(finish !== undefined ? { finish } : {}),
+    });
+    if (typeof content !== "string") {
+      throw failure("bad-reply", "The demo model reply was not understood.");
+    }
     return content;
   }
 
@@ -169,15 +219,30 @@ export function createHostedDemoProvider(options: HostedDemoOptions): AdvisoryPr
           i === config.models.length - 1,
         );
         const items = parseModelJson(content);
-        if (items === undefined) throw new Error("The demo model reply was not understood.");
+        if (items === undefined) {
+          throw failure("bad-reply", "The demo model reply was not understood.");
+        }
         options.onAttempt?.({ model, ok: true });
         return items;
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
+        const kind = (err as { kind?: unknown } | null)?.kind;
+        const timedOut =
+          attemptSignal.aborted &&
+          !signal.aborted &&
+          (attemptSignal.reason as { name?: string } | undefined)?.name === "TimeoutError";
+        const reason: HostedFailure = signal.aborted
+          ? "cancelled"
+          : timedOut
+            ? "timeout"
+            : typeof kind === "string"
+              ? (kind as HostedFailure)
+              : "no-connection";
         options.onAttempt?.({
           model,
           ok: false,
           ...(typeof status === "number" ? { status } : {}),
+          reason,
         });
         last = err;
         if (signal.aborted) throw err;

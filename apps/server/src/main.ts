@@ -115,6 +115,12 @@ export async function startServer(options: StartOptions): Promise<Running> {
       apiKey: key.trim(),
       gate: createDemoGate(demoSamples),
       onAttempt: (a) => log({ event: "model_attempt", ...a }),
+      ...(models.hostedDemo.logReplies
+        ? {
+            onReply: (r: { model: string; chars: number; preview: string; finish?: string }) =>
+              log({ event: "model_reply", ...r }),
+          }
+        : {}),
     });
     advisoryTimeoutMs = models.hostedDemo.timeoutMs;
   }

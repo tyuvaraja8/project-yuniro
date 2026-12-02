@@ -230,9 +230,92 @@ describe("the ordered model list", () => {
       signal: signal(),
     });
     expect(attempts).toEqual([
-      { model: "a/one:free", ok: false, status: 429 },
+      { model: "a/one:free", ok: false, status: 429, reason: "status" },
       { model: "a/two:free", ok: true },
     ]);
     expect(JSON.stringify(attempts)).not.toContain("Buy now");
+  });
+});
+
+describe("why an attempt failed, and what the model sent back", () => {
+  it("names the reason: status, timeout, bad reply, and no connection", async () => {
+    const attempts: HostedAttempt[] = [];
+    const { baseUrl } = await start({
+      "a/one:free": { status: 503 },
+      "a/two:free": { status: 200, hang: true },
+      "a/three:free": { status: 200, body: garbage },
+      "a/four:free": { status: 200, body: good },
+    });
+    await make(
+      baseUrl,
+      ["a/one:free", "a/two:free", "a/three:free", "a/four:free"],
+      attempts,
+      250,
+    ).review(sample, { signal: signal() });
+    expect(attempts.map((a) => [a.model, a.ok, a.reason])).toEqual([
+      ["a/one:free", false, "status"],
+      ["a/two:free", false, "timeout"],
+      ["a/three:free", false, "bad-reply"],
+      ["a/four:free", true, undefined],
+    ]);
+  });
+
+  it("says 'no-connection' when nothing is listening", async () => {
+    const attempts: HostedAttempt[] = [];
+    const err = await make("http://127.0.0.1:9/v1", ["a/one:free"], attempts)
+      .review(sample, { signal: signal() })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(err).toBeInstanceOf(Error);
+    expect(attempts[0]).toMatchObject({ ok: false, reason: "no-connection" });
+  });
+
+  it("hands over a short preview of each reply only when asked, never the key", async () => {
+    const replies: Array<{ model: string; chars: number; preview: string; finish?: string }> = [];
+    const long = "x".repeat(1000);
+    const body = JSON.stringify({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: { content: JSON.stringify([{ quote, message: long, confidence: "low" }]) },
+        },
+      ],
+    });
+    const { baseUrl } = await start({ "a/one:free": { status: 200, body } });
+    const p = createHostedDemoProvider({
+      config: { baseUrl, models: ["a/one:free"], timeoutMs: 5000 },
+      apiKey: KEY,
+      gate: createDemoGate([sample]),
+      onReply: (r) => replies.push(r),
+    });
+    await p.review(sample, { signal: signal() });
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ model: "a/one:free", finish: "stop" });
+    expect(replies[0]!.preview.length).toBeLessThanOrEqual(400);
+    expect(replies[0]!.chars).toBeGreaterThan(1000);
+    expect(JSON.stringify(replies)).not.toContain(KEY);
+
+    // and with no listener, nothing is recorded or built
+    const quiet = make(baseUrl, ["a/one:free"]);
+    await expect(quiet.review(sample, { signal: signal() })).resolves.toBeDefined();
+  });
+
+  it("notes a reply with no text (a model that only 'thought') instead of hiding it", async () => {
+    const replies: Array<{ preview: string; finish?: string }> = [];
+    const body = JSON.stringify({
+      choices: [{ finish_reason: "length", message: { content: null, reasoning: "thinking..." } }],
+    });
+    const { baseUrl } = await start({ "a/one:free": { status: 200, body } });
+    const p = createHostedDemoProvider({
+      config: { baseUrl, models: ["a/one:free"], timeoutMs: 5000 },
+      apiKey: KEY,
+      gate: createDemoGate([sample]),
+      onReply: (r) => replies.push(r),
+    });
+    await expect(p.review(sample, { signal: signal() })).rejects.toThrow();
+    expect(replies[0]).toMatchObject({ finish: "length" });
+    expect(replies[0]!.preview).toMatch(/no text/i);
   });
 });
