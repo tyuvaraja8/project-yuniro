@@ -28,6 +28,14 @@ Claude: don't change **Decided** items without asking. Add new assumptions under
 - Live link checking stays available as an opt-in mode that is off by default (owner confirmed, 2026-12-01). It needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`, sends URLs (never email content) to the hosts named in the email, and is never enabled in a shipped config.
 - Offline LLM inference without any local model is not possible; the options and where each task stands are in SPEC section 10. For now: no LLM.
 
+## Decided 2026-12-02: link checking is ON by default (owner, ADR-006 amended again)
+- Link checking is one of the product's key jobs, so the shipped `config/app.json` now has `linkCheck.mode: "live"` with `acknowledgeEgress: true`, and the offline bundle ships that. This reverses "off by default, never enabled in a shipped config" for links only.
+- What leaves the machine when it runs: the web addresses found in the email, requested from this machine as a browser would. Never the email text, subject, preheader, findings or any setting. Mailto, tel, anchors, platform system strings and tokenized links are not requested.
+- Everything else stays offline: no hosted model by default (`config/models.json` stays stub), no telemetry, no remote asset.
+- The way to run with no outbound request at all is `linkCheck.mode: "off"` and `acknowledgeEgress: false` in `config/app.json`. The schema default stays off, so a missing or empty settings file fails closed. Tests that run a whole flow use an explicit off config (the egress test still blocks every network primitive there); the bundle script now refuses to ship settings where link checking is not live and acknowledged.
+- A link that cannot be reached, is bot-blocked, times out or is tokenized is still "unverified", never a blocker (hard rule 9).
+- Not for an email whose link addresses are confidential: switch it off first.
+
 ## Decided 2026-12-02: hosted-model demo mode (owner, ADR-006 amended)
 - The owner approved showing real LLM inference in the demo, using scaffolded HTML and AMPscript with no sensitive data. This narrowly reverses "no hosted model, ever".
 - Guards (all in code): only the exact content of the shipped synthetic samples (exact-content allowlist from `fixtures/demo/`) can be sent; the demo config is separate from the shipped one and needs `acknowledgeEgress: true`; the key is the `OPENROUTER_API_KEY` environment variable only; one `fetch` in `src/network/`, no SDK; model output stays advisory (warning cap, span-verified, schema-validated, never touches the verdict).

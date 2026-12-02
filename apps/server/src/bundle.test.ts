@@ -81,6 +81,12 @@ beforeAll(async () => {
   const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
   cfg.server.port = 0;
   writeFileSync(cfgPath, JSON.stringify(cfg));
+  // the shipped settings check links for real; the end-to-end runs below must not reach the web, so
+  // they use the same settings with link checking switched off
+  writeFileSync(
+    join(dir, "config", "offline.app.json"),
+    JSON.stringify({ ...cfg, linkCheck: { mode: "off", acknowledgeEgress: false } }),
+  );
   const demoPath = join(dir, "config", "demo.app.json");
   const demo = JSON.parse(readFileSync(demoPath, "utf8"));
   demo.server.port = 0;
@@ -148,9 +154,9 @@ describe("the bundle is self-contained", () => {
     expect(existsSync(join(dir, "config", "demo.live.app.json"))).toBe(false);
   });
 
-  it("ships link checking off, memory storage, loopback only and the stub provider only", () => {
+  it("ships link checking on (live, acknowledged), memory storage, loopback only and the stub provider only", () => {
     const app = JSON.parse(readFileSync(join(dir, "config", "app.json"), "utf8"));
-    expect(app.linkCheck).toEqual({ mode: "off", acknowledgeEgress: false });
+    expect(app.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
     expect(app.storage.mode).toBe("memory");
     expect(app.server.host).toBe("127.0.0.1");
     const models = JSON.parse(readFileSync(join(dir, "config", "models.json"), "utf8"));
@@ -186,7 +192,7 @@ describe("the bundle is self-contained", () => {
 
 describe("AC-10: the broken sample, end to end, on the bundle, with every outbound attempt failing", () => {
   it("starts, analyzes, fixes, marks OK, flips to GO and exports without one outbound attempt", async () => {
-    const s = await start([]);
+    const s = await start(["--app-config", "config/offline.app.json"]);
     const get = (p: string) => fetch(s.base + p);
     const send = (p: string, method: string, body?: unknown) =>
       fetch(s.base + p, {
@@ -455,7 +461,7 @@ describe("the bundle's start scripts and readme", () => {
 
 describe("--live-web (used while working on the screens)", () => {
   it("is accepted, serves the page, and picks up an edited file without a restart", async () => {
-    const s = await start(["--live-web"]);
+    const s = await start(["--app-config", "config/offline.app.json", "--live-web"]);
     const indexPath = join(dir, "web", "index.html");
     const original = readFileSync(indexPath, "utf8");
     try {

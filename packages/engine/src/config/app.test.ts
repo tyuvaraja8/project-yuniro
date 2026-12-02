@@ -10,13 +10,12 @@ describe("AppConfigSchema (the offline switches)", () => {
     expect(c.storage).toEqual({ mode: "memory", ttlSeconds: 3600 });
   });
 
-  it("accepts the shipped config/app.json, which must keep link checking off", () => {
+  it("accepts the shipped config/app.json, which checks links live with the acknowledgement", () => {
     const raw = JSON.parse(
       readFileSync(new URL("../../../../config/app.json", import.meta.url), "utf8"),
     );
     const c = AppConfigSchema.parse(raw);
-    expect(c.linkCheck.mode).toBe("off");
-    expect(c.linkCheck.acknowledgeEgress).toBe(false);
+    expect(c.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
     expect(c.storage.mode).toBe("memory");
   });
 
@@ -91,7 +90,7 @@ describe("AppConfigSchema (the offline switches)", () => {
 });
 
 describe("the opt-in live link demo settings", () => {
-  it("are valid, live only with the acknowledgement, and the shipped settings stay off", () => {
+  it("are valid and live only with the acknowledgement", () => {
     const read = (name: string): unknown =>
       JSON.parse(
         readFileSync(fileURLToPath(new URL(`../../../../config/${name}`, import.meta.url)), "utf8"),
@@ -99,6 +98,6 @@ describe("the opt-in live link demo settings", () => {
     const live = AppConfigSchema.parse(read("demo.live.app.json"));
     expect(live.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
     expect(live.server.host).toBe("127.0.0.1");
-    expect(AppConfigSchema.parse(read("app.json")).linkCheck.mode).toBe("off");
+    expect(AppConfigSchema.parse(read("app.json")).linkCheck.mode).toBe("live");
   });
 });

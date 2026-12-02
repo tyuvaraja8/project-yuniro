@@ -45,7 +45,7 @@ await mkdir(`${out}/config`, { recursive: true });
 await buildServer(`${out}/server.mjs`);
 await buildWeb(`${out}/web`);
 
-// the shipped settings: link checking off, memory storage, loopback only, stub provider only
+// the shipped settings: link checking live (ADR-006, amended 2026-12-02), memory storage, loopback only, stub provider only
 await cp("config/brands", `${out}/config/brands`, { recursive: true });
 await cp("config/profiles", `${out}/config/profiles`, { recursive: true });
 await copyFile("config/app.json", `${out}/config/app.json`);
@@ -56,8 +56,8 @@ await copyFile("config/models.json", `${out}/config/models.json`);
   const app = JSON.parse(await readFile("config/app.json", "utf8"));
   const models = JSON.parse(await readFile("config/models.json", "utf8"));
   const problems = [];
-  if (app.linkCheck?.mode !== "off") problems.push('linkCheck.mode must be "off"');
-  if (app.linkCheck?.acknowledgeEgress !== false) problems.push("acknowledgeEgress must be false");
+  if (app.linkCheck?.mode !== "live") problems.push('linkCheck.mode must be "live"');
+  if (app.linkCheck?.acknowledgeEgress !== true) problems.push("acknowledgeEgress must be true");
   if (app.storage?.mode !== "memory") problems.push('storage.mode must be "memory"');
   if (!["127.0.0.1", "localhost", "::1"].includes(app.server?.host)) {
     problems.push("server.host must be a loopback address");
@@ -120,18 +120,20 @@ Run it
   start-demo.cmd / sh start-demo.sh does the same with the broken sample's recorded link results.
 
 Needs
-  Node.js ${MIN_NODE} or newer. Nothing else: no install step, no internet, no accounts, no keys.
+  Node.js ${MIN_NODE} or newer. Nothing else: no install step, no accounts, no keys. Link checking
+  needs internet access to the websites named in the email.
 
 What stays on this machine
-  Everything. Nothing is sent anywhere. There is no model, no telemetry and no remote asset.
-  Link checking is OFF in config/app.json, so no link is ever requested. The only way to change
-  that is to edit config/app.json yourself (linkCheck.mode "live" plus "acknowledgeEgress": true),
-  which makes the server contact the websites named in the email. Do not do that on a machine that
-  must stay offline.
+  The email itself (its HTML, subject and preheader), the findings and the fixes. There is no model,
+  no telemetry and no remote asset.
+  Link checking is ON in config/app.json: the server opens each web address found in the email from
+  this machine, as a browser would. Only those addresses are requested; the email text is never sent.
+  Set linkCheck.mode to "off" in config/app.json (and acknowledgeEgress to false) to make no request
+  at all, for an email whose link addresses are confidential or a machine that must stay offline.
 
 Settings (config/app.json)
   server.host / server.port   where it listens (127.0.0.1 = this machine only; port 3100)
-  linkCheck.mode              off (default) | recorded | live
+  linkCheck.mode              live (default) | recorded | off
   storage.mode                memory (default, nothing written to disk) | file (needs dataDir)
   storage.ttlSeconds          how long an analysis is kept (the file store is emptied on start)
 

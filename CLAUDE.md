@@ -6,7 +6,7 @@ A pre-send gate for finished SFMC (Salesforce Marketing Cloud) marketing email H
 
 SFMC is the first platform, delivered through a profile system so other platforms can be added later. This is a demo-first build that must be integrable later.
 
-**The product runs completely offline by default (ADR-006, amended 2026-12-02).** No email content, URL, telemetry or model prompt leaves the machine: no cloud store, no cloud host, no model call. Two opt-in switches can touch the network, and both are off in the shipped configuration: live link checking, and the **hosted-model demo mode**, which may send only the shipped synthetic demo samples (never pasted or real email) to a hosted model so the AI features can be shown.
+**The product keeps email content on the machine (ADR-006, amended 2026-12-02 twice).** No email text, telemetry or model prompt leaves the machine: no cloud store, no cloud host, no model call. Live link checking is ON in the shipped configuration and requests only the web addresses found in the email (set it to off for none). The one other switch that can touch the network is off in the shipped configuration: the **hosted-model demo mode**, which may send only the shipped synthetic demo samples (never pasted or real email) to a hosted model so the AI features can be shown.
 
 **The full specification is `SPEC.md`. It is the source of truth.** Start with section 21 (build guide), then read the sections it points to. Reference data is in Appendices A to E.
 
@@ -91,7 +91,7 @@ Install, dev, test, build and deploy commands may not exist yet. Create them and
 
 ### Offline (ADR-006)
 17. Only `src/network/` may import a network or process module (`http`, `https`, `net`, `dns`, `tls`, `child_process`, `undici`, `axios`, `ws`, ...) or call `fetch`. An architecture test and an ESLint rule enforce it. `analyze()`, `checks/`, `verdict/`, `parser/`, `patch/`, `schema/` and `profiles/` stay pure.
-18. Link checking is off by default. `live` mode needs `linkCheck.mode: "live"` and `linkCheck.acknowledgeEgress: true`; never enable it in a shipped config or a test that is not against a local server. An egress test blocks every network primitive over the full flow and must stay green.
+18. Link checking is on in the shipped `config/app.json` (owner decision, 2026-12-02); the schema default stays `off` and `live` needs `linkCheck.acknowledgeEgress: true`. It may request only the email's web addresses, never email content. Tests must not reach the web: any test that runs a whole flow uses an explicit off config or a local server. An egress test blocks every network primitive over the full flow and must stay green.
 19. Hosted models are demo-only (ADR-006 amended). The shipped `config/models.json` stays `stub`. The `hosted-demo` provider needs its own config file passed on purpose, `acknowledgeEgress: true`, and a key read from the `OPENROUTER_API_KEY` environment variable (never a file, never logged, never printed). It may send **only the exact content of the shipped synthetic samples** (an exact-content allowlist built from `fixtures/demo/`); any other content is refused in code, not in the UI, and the stage reads "skipped". The hosted client lives in `src/network/` only. No SDK: one `fetch` call. A `local` provider on loopback or a private address remains the route for real email.
 20. No remote assets in the UI or the export: no CDN, web fonts, analytics or remote images. The preview frame blocks all remote loads.
 

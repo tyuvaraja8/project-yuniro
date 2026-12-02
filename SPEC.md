@@ -666,6 +666,8 @@ Six decisions shape the system; four are recorded in full below. Deciders for al
 
 ### ADR-006: Completely offline operation
 
+> **Amended 2026-12-02 (owner): live link checking is on by default.** The shipped `config/app.json` sets `linkCheck.mode` to `live` with `acknowledgeEgress: true`, because checking links is one of the product's key jobs. Only the web addresses found in the email are requested from this machine; email text, subject, preheader and findings are never sent. Setting the mode to `off` gives a run with no outbound request. Everything below that says live checking is "off by default" or "opt-in" describes the original decision and is superseded for link checking only; the schema default stays `off`, and the model and telemetry rules are unchanged.
+
 **Status:** Accepted. **Date:** 2026-12-01. **Deciders:** the product owner (decided in chat) and the lead builder.
 
 **Context.** The owner's terms forbid sending email content to any party that retains prompts, and any hosted model, router or cloud store retains or may retain what it receives, whatever privacy flags are set. The original design used a hosted LLM (OpenRouter or the Anthropic API), Redis on Upstash, and Vercel functions, so email content crossed the network on all three paths. The product must be usable where no content may leave the machine.

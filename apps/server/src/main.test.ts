@@ -37,14 +37,14 @@ async function go(root: string): Promise<Running> {
 }
 
 describe("startServer", () => {
-  it("starts from the shipped config: link checking off, memory storage, loopback only", async () => {
+  it("starts from the shipped config: link checking live, memory storage, loopback only", async () => {
     const r = await go(repo);
-    expect(r.config.linkCheck.mode).toBe("off");
+    expect(r.config.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
     expect(r.config.storage.mode).toBe("memory");
     const health = await (await fetch(`http://127.0.0.1:${r.port}/api/health`)).json();
     expect(health).toEqual({
       version: "0.1.0",
-      linkCheckMode: "off",
+      linkCheckMode: "live",
       storageMode: "memory",
       aiDemo: false,
     });
@@ -127,7 +127,15 @@ describe("the full flow opens no connection except to this server (AC-10)", () =
   });
 
   it("create, stream, override, fix and export on the broken sample, link checking off", async () => {
-    const r = await go(repo);
+    // the shipped settings check links for real; this flow must stay on this machine, so switch that off
+    const r = await go(
+      await projectCopy({
+        brand: "example-brand",
+        server: { host: "127.0.0.1", port: 3100 },
+        linkCheck: { mode: "off", acknowledgeEgress: false },
+        storage: { mode: "memory", ttlSeconds: 3600 },
+      }),
+    );
     const base = `http://127.0.0.1:${r.port}`;
     const html = await readFile(join(repo, "fixtures/emails/broken-sample.html"), "utf8");
     const post = (path: string, body?: unknown, method = "POST") =>

@@ -79,12 +79,18 @@ network request. Open `http://127.0.0.1:3100/`:
 (`config/demo.app.json`), so the sample shows a redirect, a soft 404 and a link that could not be
 verified. It also offers two extra made-up emails, **Spring Sale** and **Order Update**, with a Load
 button each under the form; both have problems that Auto fixes and the typed fixes can work on, and both
-are the samples the optional AI demo reads. Link checking stays off in the shipped `config/app.json`.
+are the samples the optional AI demo reads. Link checking is on in the shipped `config/app.json` (see below).
 
-`npm run demo:live` (`config/demo.live.app.json`) is the way to see real link checking on any email you
+**Link checking is on by default** (`linkCheck.mode: "live"` in `config/app.json`, and in the bundle): it
+opens each web address found in the email from this machine and reports broken, redirecting and unverifiable
+ones. Only those addresses are requested, never the email text. To run with no outbound request, set
+`linkCheck.mode` to `"off"` and `acknowledgeEgress` to `false`. Plain `npm run demo` uses the broken
+sample's recorded results instead.
+
+`npm run demo:live` (`config/demo.live.app.json`) is the demo server with live link checking on any email you
 paste or upload: it opens each link in the email from this machine (web addresses only; no email text,
 subject or settings are sent) and reports broken, redirecting and unverifiable ones. It needs network
-access to those sites, is never part of the offline bundle, and `config/app.json` stays off. Do not use it
+access to those sites. Do not use it
 for an email whose link addresses are confidential.
 
 ### Auto fixes, platforms, hooks
