@@ -81,6 +81,8 @@ verified. It also offers two extra made-up emails, **Spring Sale** and **Order U
 button each under the form; both have problems that Auto fixes and the typed fixes can work on, and both
 are the samples the optional AI demo reads. Link checking is on in the shipped `config/app.json` (see below).
 
+The Analyze page also offers the two sample emails (**Spring Sale**, **Order Update**) with `npm start` and in the bundle.
+
 **Link checking is on by default** (`linkCheck.mode: "live"` in `config/app.json`, and in the bundle): it
 opens each web address found in the email from this machine and reports broken, redirecting and unverifiable
 ones. Only those addresses are requested, never the email text. To run with no outbound request, set

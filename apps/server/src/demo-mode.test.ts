@@ -281,11 +281,14 @@ describe("demo mode needs its own switch and its own key", () => {
     ).rejects.toThrow(/sample/i);
   });
 
-  it("the shipped configuration is offline: no samples are offered, no model is built, the stage is skipped", async () => {
+  it("the shipped configuration offers the two sample emails but builds no model, and the AI stage is skipped", async () => {
     const { seen } = await startFake();
     const r = await go(repo, false);
     const base = `http://127.0.0.1:${r.port}`;
-    expect(await (await fetch(base + "/api/demo-samples")).json()).toEqual([]);
+    const offered = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      id: string;
+    }>;
+    expect(offered.map((d) => d.id).sort()).toEqual(["order-update", "spring-sale"]);
     const a = await analyse(base, { html: "<html><body><p>Hi</p></body></html>" });
     expect(a.stages.llm?.state).toBe("skipped");
     expect(seen.count).toBe(0);

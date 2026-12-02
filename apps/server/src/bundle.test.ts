@@ -159,6 +159,9 @@ describe("the bundle is self-contained", () => {
     expect(app.linkCheck).toEqual({ mode: "live", acknowledgeEgress: true });
     expect(app.storage.mode).toBe("memory");
     expect(app.server.host).toBe("127.0.0.1");
+    // the two sample emails are offered from the bundle's own folder
+    expect(app.demoSamplesDir).toBe("demo-samples");
+    expect(existsSync(join(dir, "demo-samples"))).toBe(true);
     const models = JSON.parse(readFileSync(join(dir, "config", "models.json"), "utf8"));
     expect(models).toEqual({ activeProvider: "stub", allowedProviders: ["stub"], models: [] });
   });

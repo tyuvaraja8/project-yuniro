@@ -2,5 +2,6 @@
   "brand": "example-brand",
   "server": { "host": "127.0.0.1", "port": 3100 },
   "linkCheck": { "mode": "live", "acknowledgeEgress": true },
-  "storage": { "mode": "memory", "ttlSeconds": 3600 }
+  "storage": { "mode": "memory", "ttlSeconds": 3600 },
+  "demoSamplesDir": "fixtures/demo"
 }

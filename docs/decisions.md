@@ -331,3 +331,4 @@ Owner request: a manual way to remove blockers and AI notes even when the AI is 
 - **Upload an HTML file** on the Analyze page (read in the browser, never sent anywhere until Analyze; up to 2 MB; refuses a file with no `<`).
 - **`npm run demo:live`** uses `config/demo.live.app.json` (live link checking, acknowledged). It is a separate file passed on purpose, like the AI demo; the shipped `config/app.json` stays off, the offline bundle does not contain it, and tests pin both. Plain `npm run demo` still uses recorded results.
 - **TOK-002 stays a blocker** (decided by the owner; documented that way, severity not lowered).
+- **The two sample emails (Spring Sale, Order Update) are offered in the shipped settings too** (`demoSamplesDir` in `config/app.json`; the bundle copies them to `demo-samples/`), so `npm start` has them. They are only offered for loading; the model stays the stub, and the AI-demo allowlist is unchanged.

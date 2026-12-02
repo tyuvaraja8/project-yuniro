@@ -76,6 +76,12 @@ await copyFile(
   "fixtures/emails/broken-sample.links.json",
   `${out}/config/broken-sample.links.json`,
 );
+// the shipped settings offer the two sample emails too; in the bundle they live in demo-samples
+{
+  const shipped = JSON.parse(await readFile(`${out}/config/app.json`, "utf8"));
+  shipped.demoSamplesDir = "demo-samples";
+  await writeFile(`${out}/config/app.json`, JSON.stringify(shipped, null, 2) + "\n");
+}
 const demo = JSON.parse(await readFile("config/demo.app.json", "utf8"));
 demo.linkCheck.recordedFile = "config/broken-sample.links.json";
 demo.demoSamplesDir = "demo-samples";
