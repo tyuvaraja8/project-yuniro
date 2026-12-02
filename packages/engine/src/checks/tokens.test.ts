@@ -144,3 +144,41 @@ describe("TOK-002: malformed or unclosed personalization and AMPscript", () => {
     expect(analyzeForTest("%%[ IF @x").patches).toEqual([]);
   });
 });
+
+describe("TOK-002: balance of IF/ENDIF and FOR/NEXT ignores comments and reads Outlook conditionals", () => {
+  const tok2 = (body: string) =>
+    withRule(analyzeForTest(`<html lang="en"><body>${body}</body></html>`).findings, "TOK-002");
+
+  it("ignores IF, ENDIF, FOR and NEXT written inside AMPscript comments", () => {
+    expect(tok2("%%[ /* NEXT best offer */ SET @a = 1 ]%%<p>a</p>")).toEqual([]);
+    expect(tok2("%%[ /* FOR each row */ SET @a = 1 ]%%<p>a</p>")).toEqual([]);
+    expect(tok2("%%[ // IF this fails\n SET @a = 1 ]%%<p>a</p>")).toEqual([]);
+    expect(tok2("%%[ /* don't ENDIF here */ SET @a = 1 ]%%<p>a</p>")).toEqual([]);
+  });
+
+  it("still sees real code after a comment, and an apostrophe in a comment does not hide it", () => {
+    expect(tok2("%%[ /* it's fine */ IF @x == 1 THEN ]%%<p>a</p>")).toHaveLength(1);
+    expect(tok2("%%[ SET @a = 'x' // note ]%%%%[ IF @x == 1 THEN ]%%<p>a</p>")).toHaveLength(1);
+  });
+
+  it("a // inside a string is not a comment", () => {
+    expect(
+      tok2('%%[ SET @u = "https://www.example.com/a" IF @x == 1 THEN ]%%<p>a</p>%%[ ENDIF ]%%'),
+    ).toEqual([]);
+    expect(
+      tok2('%%[ SET @u = "https://www.example.com/a" IF @x == 1 THEN ]%%<p>a</p>'),
+    ).toHaveLength(1);
+  });
+
+  it("counts AMPscript inside an Outlook conditional, because it still runs", () => {
+    expect(
+      tok2(
+        "%%[ IF @x == 1 THEN ]%%<!--[if mso]>%%[ SET @a = 1 ]%%<![endif]--><p>a</p>%%[ ENDIF ]%%",
+      ),
+    ).toEqual([]);
+    expect(tok2("<!--[if mso]>%%[ IF @x == 1 THEN ]%%<![endif]--><p>a</p>%%[ ENDIF ]%%")).toEqual(
+      [],
+    );
+    expect(tok2("<!--[if mso]>%%[ IF @x == 1 THEN ]%%<![endif]--><p>a</p>")).toHaveLength(1);
+  });
+});

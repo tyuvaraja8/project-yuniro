@@ -291,7 +291,55 @@ export const tokenFallbackCheck: Check = {
   },
 };
 
-const STRING_LITERAL = /"[^"]*"|'[^']*'/g;
+/**
+ * The text of an AMPscript block with string contents and comments removed, so a word such as NEXT
+ * inside "next best offer" or a comment is never mistaken for code. Strings are read first (a `//`
+ * inside one is not a comment) and a comment hides an apostrophe in it.
+ */
+function codeOnly(src: string): string {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i] as string;
+    if (c === '"' || c === "'") {
+      const close = src.indexOf(c, i + 1);
+      out += '""';
+      i = close === -1 ? src.length : close + 1;
+    } else if (c === "/" && src[i + 1] === "*") {
+      const close = src.indexOf("*/", i + 2);
+      out += " ";
+      i = close === -1 ? src.length : close + 2;
+    } else if (c === "/" && src[i + 1] === "/") {
+      const close = src.indexOf("\n", i + 2);
+      out += " ";
+      i = close === -1 ? src.length : close;
+    } else {
+      out += c;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Every AMPscript block that runs, in order: the ones in the page, and the ones inside an Outlook
+ * conditional comment (SFMC runs AMPscript before the email is sent, whatever the HTML says).
+ */
+function balanceBlocks(ctx: CheckContext): Block[] {
+  const blocks = blocksOf(ctx);
+  for (const r of ctx.doc.regions) {
+    if (r.kind !== "mso" || !r.closed) continue;
+    const text = ctx.doc.html.slice(r.start, r.end);
+    for (const m of text.matchAll(/%%\[([\s\S]*?)\]%%/g)) {
+      const start = r.start + (m.index ?? 0);
+      blocks.push({
+        region: { kind: "ampBlock", start, end: start + m[0].length, closed: true },
+        inner: m[1] ?? "",
+      });
+    }
+  }
+  return blocks.sort((a, b) => a.region.start - b.region.start);
+}
 
 export const tokenSyntaxCheck: Check = {
   name: "token-syntax",
@@ -315,8 +363,8 @@ export const tokenSyntaxCheck: Check = {
     // IF/ENDIF and FOR/NEXT must balance across blocks (string contents ignored).
     const stack: Array<{ kind: "IF" | "FOR"; block: ProtectedRegion }> = [];
     const unbalanced: Array<{ block: ProtectedRegion; word: string }> = [];
-    for (const b of blocksOf(ctx)) {
-      const code = b.inner.replace(STRING_LITERAL, '""');
+    for (const b of balanceBlocks(ctx)) {
+      const code = codeOnly(b.inner);
       for (const m of code.matchAll(/(?<![\w@])(IF|ENDIF|FOR|NEXT)(?![\w])/gi)) {
         const word = (m[1] as string).toUpperCase();
         if (word === "IF" || word === "FOR") stack.push({ kind: word, block: b.region });
