@@ -238,6 +238,16 @@ const rows: Row[] = [
     pass: [shell("<p>Real copy here</p>")],
   },
   {
+    id: "CONS-001", // Phase 3: not in SPEC section 8
+    fail: [shell("<p>Enjoy 20% off your first order</p>"), { preheader: "Save 30% today" }],
+    pass: [shell("<p>Enjoy 30% off your first order</p>"), { preheader: "Save 30% today" }],
+  },
+  {
+    id: "CONS-002", // Phase 3: not in SPEC section 8
+    fail: [shell("<p>Join us Saturday, March 14, 2025</p>")],
+    pass: [shell("<p>Join us Friday, March 14, 2025</p>")],
+  },
+  {
     id: "A11Y-001",
     fail: [FOOT.replace(/^/, "<html><body>") + "</body></html>"],
     pass: [shell("<p>x</p>")],
@@ -288,7 +298,7 @@ const count = (id: string, html: string, o: Opts = {}): number => {
 describe("rule coverage (definition of done)", () => {
   it("has a failing and a passing case for every rule id in SPEC section 8", () => {
     expect(rows.map((r) => r.id).sort()).toEqual([...RULE_IDS].sort());
-    expect(RULE_IDS).toHaveLength(33);
+    expect(RULE_IDS).toHaveLength(35); // the 33 of SPEC section 8 plus CONS-001 and CONS-002 (Phase 3)
   });
 
   for (const row of rows) {

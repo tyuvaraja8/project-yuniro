@@ -41,7 +41,7 @@ const flagFirstLink: Check = {
 describe("rule catalog", () => {
   it("lists every SPEC section 8 rule id with a category and default severity", () => {
     const ids = Object.keys(RULE_CATALOG);
-    expect(ids).toHaveLength(33);
+    expect(ids).toHaveLength(35); // SPEC section 8's 33 plus CONS-001 and CONS-002 (Phase 3)
     for (const id of [
       "LINK-001",
       "UTM-003",

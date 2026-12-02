@@ -40,6 +40,8 @@ export const RULE_CATALOG: Readonly<Record<string, RuleInfo>> = {
   "IMG-002": r("image", "warning", "Alt text looks like a filename"),
   "CMP-001": r("compliance", "blocker", "No unsubscribe link"),
   "CMP-002": r("compliance", "warning", "No physical address"),
+  "CONS-001": r("content", "warning", "Offer differs between subject, preheader and body"),
+  "CONS-002": r("content", "warning", "A weekday does not match its date"),
   "TXT-001": r("content", "warning", "Leftover placeholder text"),
   "A11Y-001": r("accessibility", "warning", "Missing page language"),
   "A11Y-002": r("accessibility", "warning", "Vague link text"),
