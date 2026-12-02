@@ -67,8 +67,7 @@ the brand file.
 - **A field that must be real data** (see the sample record above): fixed by hand, with "Fix with your
   value".
 - **TOK-002** (code opened and never closed): any automatic closing would be a guess about code that
-  decides what subscribers see. It is a blocker in the rule catalog today; say if you want it lowered to
-  a warning.
+  decides what subscribers see. It is a blocker in the rule catalog, and stays one (decided).
 - **LINK-012** is information, not a problem. Links are really checked only with `npm run demo:live`;
   plain `npm run demo` shows the broken sample's recorded results, and a link with no result is "not
   checked", never a blocker.
