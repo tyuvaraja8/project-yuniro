@@ -224,6 +224,13 @@ export const InputChangeSchema = z.object({
 });
 export type InputChange = z.infer<typeof InputChangeSchema>;
 
+/** A short plain-English rundown of the findings, written by a model (advisory only). */
+export const RundownSchema = z.object({
+  text: z.string().min(1).max(700),
+  source: z.literal("llm"),
+});
+export type Rundown = z.infer<typeof RundownSchema>;
+
 /** One open blocker's place in the ranked list, with the reason in plain English. */
 export const RankingEntrySchema = z.object({
   findingId: z.string().min(1),
@@ -246,6 +253,8 @@ export const AnalysisSchema = z.object({
   ranking: z.array(RankingEntrySchema).default([]),
   /** Plain-English summary built from the deterministic findings. */
   summary: SummarySchema.default({ headline: "", points: [], notes: [] }),
+  /** AI rundown of the findings (demo mode only). Cleared when a person changes anything. */
+  rundown: RundownSchema.optional(),
   /** AI explanations of AMPscript (demo mode only; empty otherwise). They never affect the verdict. */
   explanations: z.array(ExplanationSchema).default([]),
   /** Findings that can be fixed by typing a value; the screens show a form for each. */
@@ -294,6 +303,7 @@ export const StreamEventSchema = z.discriminatedUnion("type", [
     data: StageStateSchema.extend({ name: StageNameSchema }),
   }),
   z.object({ type: z.literal("findings"), data: z.object({ findings: z.array(FindingSchema) }) }),
+  z.object({ type: z.literal("rundown"), data: z.object({ text: z.string() }) }),
   z.object({
     type: z.literal("explanations"),
     data: z.object({ explanations: z.array(ExplanationSchema) }),

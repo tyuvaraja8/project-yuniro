@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { stableId } from "../checks/helpers.js";
 import type { Explanation, Finding } from "../schema/index.js";
-import { NotDemoSampleError } from "./demo.js";
+import { NotDemoSampleError, type RundownItem, type RundownVerdict } from "./demo.js";
 
 /**
  * The advisory seam (SPEC section 10, ADR-006). Phase 1 ships with no model, so the stage reads
@@ -24,10 +24,18 @@ export interface AdvisoryProvider {
   review(request: AdvisoryRequest, options: { signal: AbortSignal }): Promise<unknown>;
   /** Optional: raw plain-English explanations of AMPscript spans; the caller validates them. */
   explain?(request: AdvisoryRequest, options: { signal: AbortSignal }): Promise<unknown>;
+  /** Optional: a short plain-English rundown of the findings (raw; the caller validates it). */
+  rundown?(request: RundownRequest, options: { signal: AbortSignal }): Promise<unknown>;
+}
+
+/** The email content (for the demo gate only) plus the findings digest the model actually sees. */
+export interface RundownRequest extends AdvisoryRequest {
+  items: readonly RundownItem[];
+  verdict: RundownVerdict;
 }
 
 export type AdvisoryReason =
-  "no-provider" | "failed" | "timeout" | "invalid-response" | "not-demo-sample";
+  "no-provider" | "failed" | "timeout" | "invalid-response" | "not-demo-sample" | "nothing-to-say";
 
 export interface AdvisoryResult {
   state: "done" | "skipped";
@@ -278,4 +286,55 @@ function validate(raw: unknown, request: AdvisoryRequest): AdvisoryResult {
     return { state: "skipped", findings: [], dropped, reason: "invalid-response" };
   }
   return { state: "done", findings, dropped };
+}
+
+export interface RundownResult {
+  state: "done" | "skipped";
+  /** Plain text, at most 700 characters, with no markup characters. */
+  text?: string;
+  reason?: AdvisoryReason;
+  status?: number;
+}
+
+const MAX_RUNDOWN_TEXT = 700;
+
+/**
+ * Ask for the short rundown of the findings and keep it only if it is plain text. It never throws and
+ * never carries the provider's error text; anything else makes the stage "skipped". Nothing in it can
+ * touch the verdict or the HTML.
+ */
+export async function runRundown(
+  provider: AdvisoryProvider | undefined,
+  content: AdvisoryRequest,
+  items: readonly RundownItem[],
+  verdict: RundownVerdict,
+  options: AdvisoryOptions,
+): Promise<RundownResult> {
+  if (!provider || !provider.rundown) return { state: "skipped", reason: "no-provider" };
+  if (items.length === 0) return { state: "skipped", reason: "nothing-to-say" };
+  const rundown = provider.rundown.bind(provider);
+  const called = await callWithDeadline(
+    (signal) => rundown({ ...content, items, verdict }, { signal }),
+    options,
+  );
+  if (called.failure) {
+    return {
+      state: "skipped",
+      reason: called.failure,
+      ...(called.status !== undefined ? { status: called.status } : {}),
+    };
+  }
+  try {
+    const first = Array.isArray(called.raw) ? called.raw[0] : undefined;
+    if (typeof first !== "string") return { state: "skipped", reason: "invalid-response" };
+    const text = first
+      .replace(/[<>]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_RUNDOWN_TEXT)
+      .trim();
+    return text === "" ? { state: "skipped", reason: "invalid-response" } : { state: "done", text };
+  } catch {
+    return { state: "skipped", reason: "invalid-response" };
+  }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runAdvisory, runExplainer, type AdvisoryProvider } from "./advisory.js";
+import { runAdvisory, runExplainer, runRundown, type AdvisoryProvider } from "./advisory.js";
 import { NotDemoSampleError } from "./demo.js";
 
 const opts = { timeoutMs: 200 };
@@ -165,5 +165,80 @@ describe("a failed call reports the HTTP status, and nothing else about the erro
     expect(
       (await runAdvisory(failing("just a string"), { html: "<p>x</p>" }, opts)).status,
     ).toBeUndefined();
+  });
+});
+
+describe("runRundown: a short plain-English rundown of the findings", () => {
+  const items = [
+    {
+      rule: "LINK-005",
+      severity: "blocker",
+      message: "Staging link.",
+      text: "https://staging.example.com",
+    },
+  ];
+  const verdict = { result: "no-go" as const, blockers: 1, warnings: 0 };
+  const req = { html: "<p>x</p>" };
+  const via = (raw: unknown) =>
+    runRundown(
+      { name: "stub", review: async () => [], rundown: async () => raw },
+      req,
+      items,
+      verdict,
+      opts,
+    );
+
+  it("is skipped without a provider or without the capability", async () => {
+    expect((await runRundown(undefined, req, items, verdict, opts)).reason).toBe("no-provider");
+    const none: AdvisoryProvider = { name: "stub", review: async () => [] };
+    expect((await runRundown(none, req, items, verdict, opts)).reason).toBe("no-provider");
+  });
+
+  it("is skipped when there is nothing to describe, without calling the model", async () => {
+    let called = false;
+    const p: AdvisoryProvider = {
+      name: "stub",
+      review: async () => [],
+      rundown: async () => {
+        called = true;
+        return ["x"];
+      },
+    };
+    const r = await runRundown(p, req, [], { result: "go", blockers: 0, warnings: 0 }, opts);
+    expect(r.state).toBe("skipped");
+    expect(called).toBe(false);
+  });
+
+  it("takes the first non-empty string, trimmed, as the rundown", async () => {
+    const r = await via(["  Fix the staging link first, then re-check.  ", "ignored"]);
+    expect(r).toMatchObject({ state: "done", text: "Fix the staging link first, then re-check." });
+  });
+
+  it("caps its length, strips markup characters, and rejects anything that is not text", async () => {
+    const long = await via(["x".repeat(3000)]);
+    expect(long.text!.length).toBeLessThanOrEqual(700);
+    const tagged = await via(["Fix <b>this</b> now <script>alert(1)</script>"]);
+    expect(tagged.text).not.toMatch(/[<>]/);
+    for (const bad of [[], [""], ["   "], [5], [{}], "text", null, undefined]) {
+      const r = await via(bad);
+      expect(r.state, JSON.stringify(bad)).toBe("skipped");
+    }
+  });
+
+  it("is skipped on a timeout or failure, and a gate refusal reads not-demo-sample", async () => {
+    const slow: AdvisoryProvider = {
+      name: "stub",
+      review: async () => [],
+      rundown: () => new Promise(() => undefined),
+    };
+    expect((await runRundown(slow, req, items, verdict, { timeoutMs: 20 })).reason).toBe("timeout");
+    const refuse: AdvisoryProvider = {
+      name: "hosted-demo",
+      review: async () => [],
+      rundown: async () => {
+        throw new NotDemoSampleError();
+      },
+    };
+    expect((await runRundown(refuse, req, items, verdict, opts)).reason).toBe("not-demo-sample");
   });
 });

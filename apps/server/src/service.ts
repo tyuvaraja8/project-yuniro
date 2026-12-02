@@ -14,7 +14,13 @@ import {
   violatesProtection,
   runAdvisory,
   runExplainer,
+  runRundown,
   type AdvisoryProvider,
+  type AdvisoryResult,
+  type ExplainerResult,
+  type RundownItem,
+  type RundownResult,
+  type RundownVerdict,
   buildSummary,
   clearOverride,
   dismissPatch,
@@ -64,6 +70,8 @@ export interface ServiceDeps {
   /** The advisory seam. None in Phase 1: the stage then reads "skipped". */
   advisory?: AdvisoryProvider;
   advisoryTimeoutMs?: number;
+  /** Which AI tasks to run (default: the review and the AMPscript explainer). */
+  advisoryTasks?: ReadonlyArray<"rundown" | "review" | "explain">;
   /** The shipped synthetic samples, offered to the screens in demo mode (empty otherwise). */
   demoSamples?: DemoSample[];
   now?: () => number;
@@ -140,6 +148,42 @@ const STILL_CHECKING = {
   points: [] as string[],
 };
 
+/**
+ * The findings as a short list for the AI rundown: open rule findings, blockers first (in the server's
+ * ranked order), then warnings, at most a dozen, each with the few words it points at. The email
+ * itself is never part of it.
+ */
+function rundownDigest(
+  s: Session,
+  shown: string,
+): { items: RundownItem[]; verdict: RundownVerdict } {
+  const open = s.findings.filter((f) => f.status === "open" && f.source === "rule");
+  const rank = new Map((s.verdict?.openBlockers ?? []).map((id, i) => [id, i]));
+  const ordered = [
+    ...open
+      .filter((f) => rank.has(f.id))
+      .sort((a, b) => (rank.get(a.id) as number) - (rank.get(b.id) as number)),
+    ...open.filter((f) => !rank.has(f.id) && f.severity === "warning"),
+  ];
+  const items = ordered.slice(0, 12).map((f) => ({
+    rule: f.ruleId,
+    severity: f.severity,
+    message: f.message,
+    text:
+      f.span.end > f.span.start
+        ? shown.slice(f.span.start, Math.min(f.span.end, f.span.start + 80))
+        : "",
+  }));
+  return {
+    items,
+    verdict: {
+      result: s.verdict?.result ?? "no-go",
+      blockers: s.verdict?.openBlockers.length ?? 0,
+      warnings: open.filter((f) => f.severity === "warning").length,
+    },
+  };
+}
+
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export function createAnalysisService(deps: ServiceDeps): AnalysisService {
@@ -215,6 +259,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
                 (k) => (s.input[k] ?? "").trim() === "",
               ),
             }),
+      ...(s.rundown ? { rundown: { text: s.rundown.text, source: "llm" as const } } : {}),
       explanations: s.explanations ?? [],
       guided: guidedOffers(s.findings).map((o) => {
         const live = (s.state?.patches ?? []).find(
@@ -362,10 +407,27 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           ...(snap.input.preheader !== undefined ? { preheader: snap.input.preheader } : {}),
         };
         const timeout = { timeoutMs: deps.advisoryTimeoutMs ?? 20_000 };
-        // the review and the AMPscript explainer are independent: ask both at once
-        const [result, explained] = await Promise.all([
-          runAdvisory(deps.advisory, request, timeout),
-          runExplainer(deps.advisory, request, timeout),
+        const tasks = new Set(deps.advisoryTasks ?? ["review", "explain"]);
+        const noReview: AdvisoryResult = {
+          state: "skipped",
+          findings: [],
+          dropped: 0,
+          reason: "no-provider",
+        };
+        const noExplain: ExplainerResult = {
+          state: "skipped",
+          explanations: [],
+          dropped: 0,
+          reason: "no-provider",
+        };
+        const digest = rundownDigest(snap, shown);
+        // the tasks are independent: ask for the ones that are switched on at once
+        const [result, explained, rundown] = await Promise.all([
+          tasks.has("review") ? runAdvisory(deps.advisory, request, timeout) : noReview,
+          tasks.has("explain") ? runExplainer(deps.advisory, request, timeout) : noExplain,
+          tasks.has("rundown")
+            ? runRundown(deps.advisory, request, digest.items, digest.verdict, timeout)
+            : ({ state: "skipped", reason: "no-provider" } as RundownResult),
         ]);
         log({
           event: "advisory",
@@ -378,7 +440,25 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           ...(result.status !== undefined ? { status: result.status } : {}),
           ...(explained.reason ? { explainReason: explained.reason } : {}),
           ...(explained.status !== undefined ? { explainStatus: explained.status } : {}),
+          rundown: rundown.state,
+          ...(rundown.reason && tasks.has("rundown") ? { rundownReason: rundown.reason } : {}),
+          ...(rundown.status !== undefined ? { rundownStatus: rundown.status } : {}),
         });
+        if (rundown.state === "done" && rundown.text) {
+          const text = rundown.text;
+          // it describes the findings as they were; drop it if a person changed anything meanwhile
+          await withLock(id, async () => {
+            const s = await load(id);
+            const unchanged =
+              (s.state?.current ?? s.input.html) === shown &&
+              s.overrides.length === snap.overrides.length &&
+              s.input.subject === snap.input.subject;
+            if (!unchanged) return;
+            s.rundown = { text };
+            await storage.save(s);
+            await emit(id, { type: "rundown", data: { text } });
+          });
+        }
         if (explained.explanations.length > 0) {
           // the explanations point into the text the model was shown; drop them if it changed
           await withLock(id, async () => {
@@ -413,7 +493,8 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         await setStage(id, "llm", {
           state:
             (result.state === "done" && (kept.length > 0 || result.findings.length === 0)) ||
-            explained.state === "done"
+            explained.state === "done" ||
+            rundown.state === "done"
               ? "done"
               : "skipped",
           ms: now() - t3,
@@ -509,6 +590,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           throw new ServiceError(400, { error: "invalid_input", fields: ["note"] });
         }
         s.overrides = addOverride(s.overrides, findingId, note, new Date(now()).toISOString());
+        delete s.rundown;
         rerun(s);
         await storage.save(s);
         return {
@@ -522,6 +604,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         const s = await load(id);
         if (!s.overrides.some((o) => o.findingId === findingId)) throw notFound();
         s.overrides = clearOverride(s.overrides, findingId);
+        delete s.rundown;
         rerun(s);
         const finding = s.findings.find((f) => f.id === findingId);
         if (!finding) throw notFound(); // the finding no longer exists
@@ -570,6 +653,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
           at: new Date(now()).toISOString(),
         };
         s.input = { ...s.input, subject: after };
+        delete s.rundown;
         s.inputChanges = [...(s.inputChanges ?? []), change];
         rerun(s);
         await storage.save(s);
@@ -718,6 +802,7 @@ export function createAnalysisService(deps: ServiceDeps): AnalysisService {
         s.state = result.state;
         s.advisory = []; // their positions were in the text before this fix
         s.explanations = [];
+        delete s.rundown;
         rerun(s);
         await storage.save(s);
         return {

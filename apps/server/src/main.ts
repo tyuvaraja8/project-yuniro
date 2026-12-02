@@ -96,6 +96,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
   // Demo mode (ADR-006, amended): a hosted model that may be sent ONLY the shipped synthetic samples.
   let advisory: AdvisoryProvider | undefined;
   let advisoryTimeoutMs: number | undefined;
+  let advisoryTasks: Array<"rundown" | "review" | "explain"> | undefined;
   let demoSamples: Awaited<ReturnType<typeof loadDemoSamples>> = [];
   if (models.activeProvider === "hosted-demo" && models.hostedDemo) {
     const key = (options.env ?? process.env).OPENROUTER_API_KEY;
@@ -123,6 +124,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
         : {}),
     });
     advisoryTimeoutMs = models.hostedDemo.timeoutMs;
+    advisoryTasks = models.hostedDemo.tasks;
   }
 
   // every brand file in config/brands is a selectable ruleset; its id is the file name
@@ -176,6 +178,7 @@ export async function startServer(options: StartOptions): Promise<Running> {
     defaultBrand: config.brand,
     ...(advisory ? { advisory } : {}),
     ...(advisoryTimeoutMs !== undefined ? { advisoryTimeoutMs } : {}),
+    ...(advisoryTasks ? { advisoryTasks } : {}),
     demoSamples,
     log,
   });

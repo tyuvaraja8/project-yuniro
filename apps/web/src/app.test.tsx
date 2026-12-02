@@ -1174,3 +1174,50 @@ describe("Auto fixes", () => {
     expect(f.calls.find((c) => c[0] === "apply")).toEqual(["apply", ["g-1"]]);
   });
 });
+
+describe("the AI rundown", () => {
+  const withRundown = (text: string) =>
+    makeAnalysis({
+      summary: {
+        headline: "2 blockers must be fixed or marked OK before this email can go.",
+        points: [],
+        notes: [],
+      },
+      rundown: { text, source: "llm" },
+    });
+
+  it("shows the rundown under the summary, labeled AI-suggested, with a reminder it is not the verdict", async () => {
+    const root = mount(fake(withRundown("Fix the staging link first, then the alt text.")).api);
+    const box = await waitFor(
+      () => root.querySelector(".rundown") as HTMLElement | null,
+      "the rundown",
+    );
+    expect(box.textContent).toContain("Fix the staging link first, then the alt text.");
+    expect(box.textContent).toMatch(/AI-suggested/);
+    expect(box.textContent).toMatch(
+      /does not (change|affect) the verdict|not part of the verdict/i,
+    );
+  });
+
+  it("is absent when there is none", async () => {
+    const root = mount(
+      fake(
+        makeAnalysis({
+          summary: { headline: "No blockers remain, so this email can go.", points: [], notes: [] },
+        }),
+      ).api,
+    );
+    await waitFor(() => root.querySelector(".summary"), "the summary");
+    expect(root.querySelector(".rundown")).toBeNull();
+  });
+
+  it("renders markup in the text as plain words", async () => {
+    const root = mount(fake(withRundown("Fix <img src=x onerror=alert(1)> now")).api);
+    const box = await waitFor(
+      () => root.querySelector(".rundown") as HTMLElement | null,
+      "the rundown",
+    );
+    expect(box.querySelector("img")).toBeNull();
+    expect(box.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+});

@@ -82,9 +82,11 @@ verified. Link checking stays off in the shipped `config/app.json`.
 
 `npm run demo:ai` starts the demo server with a hosted model switched on (ADR-006, amended
 2026-12-02). Only the shipped synthetic samples in `fixtures/demo/` can ever be sent to it; pasted or
-edited email is refused in code and the AI stage reads "skipped". It adds an AI review (findings
-tagged AI-suggested, capped at warning, never part of the verdict) and a plain-English explanation of
-each AMPscript block.
+edited email is refused in code and the AI stage reads "skipped". By default it asks for a short
+plain-English **rundown** of the findings (the model sees only the findings, never the email; the text is
+shown as AI-suggested and is never part of the verdict). `config/models.demo.json` can also switch on
+`review` (AI-flagged wording) and `explain` (AMPscript in plain English), which send the whole sample and
+are slow on free models.
 
 1. Put a free OpenRouter key in `.env` as `OPENROUTER_API_KEY=...` (see `.env.example`; `.env` is
    git-ignored), or set it in the shell: `$env:OPENROUTER_API_KEY = "..."`.

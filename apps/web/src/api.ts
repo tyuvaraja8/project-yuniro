@@ -183,7 +183,15 @@ export function createApi(env: ApiEnv): Api {
 /** The browser's own event stream, wrapped in the OpenStream shape. */
 export const browserStream: OpenStream = (url, onMessage, onError) => {
   const source = new EventSource(url);
-  for (const type of ["stage", "findings", "explanations", "link", "verdict", "complete"]) {
+  for (const type of [
+    "stage",
+    "findings",
+    "explanations",
+    "rundown",
+    "link",
+    "verdict",
+    "complete",
+  ]) {
     source.addEventListener(type, (e) => {
       const m = e as MessageEvent<string>;
       let data: unknown = null;
