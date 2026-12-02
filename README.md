@@ -76,7 +76,9 @@ network request. Open `http://127.0.0.1:3100/`:
 
 `npm run demo` starts the same server with the broken sample's recorded link results
 (`config/demo.app.json`), so the sample shows a redirect, a soft 404 and a link that could not be
-verified. Link checking stays off in the shipped `config/app.json`.
+verified. It also offers two extra made-up emails, **Spring Sale** and **Order Update**, with a Load
+button each under the form; both have problems that Auto fixes and the typed fixes can work on, and both
+are the samples the optional AI demo reads. Link checking stays off in the shipped `config/app.json`.
 
 ### Auto fixes, platforms, hooks
 

@@ -5,7 +5,12 @@ import { linkInfos } from "./checks/linkinfo.js";
 import { runChecks, type RunOptions } from "./checks/run.js";
 import { defaultBrand, LOCKED_RULES, type BrandConfig } from "./config/brand.js";
 import { parse, type ParseIssue } from "./parser/parse.js";
-import { createPatchState, currentToOriginal, type PatchState } from "./patch/engine.js";
+import {
+  createPatchState,
+  currentToOriginal,
+  enclosingOriginalSpan,
+  type PatchState,
+} from "./patch/engine.js";
 import { sfmcProfile } from "./profiles/sfmc.js";
 import type { PlatformProfile } from "./profiles/types.js";
 import type {
@@ -97,12 +102,9 @@ export function analyze(input: AnalyzeInput, options: AnalyzeOptions = {}): Repo
   let anchor: RunOptions["anchor"];
   if (state0) {
     anchor = (span: Span) => {
-      const start = currentToOriginal(state0, span.start, "start");
-      const end = currentToOriginal(state0, span.end, "end");
-      if (start !== null && end !== null && end >= start) {
-        return { span: { start, end }, text: state0.original.slice(start, end) };
-      }
-      return { span, text: checked.slice(span.start, span.end) };
+      // always a range of the ORIGINAL text; a span touching text a fix wrote is widened to what it replaced
+      const mapped = enclosingOriginalSpan(state0, span);
+      return { span: mapped, text: state0.original.slice(mapped.start, mapped.end) };
     };
     // results belong to the URLs that were checked: remember each link's original URL
     const originalDoc = parse(state0.original, profile);

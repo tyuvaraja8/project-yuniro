@@ -34,6 +34,7 @@ function InputPanel({
   brands,
   profiles,
   demos,
+  aiDemo,
   onAnalyze,
   onClear,
 }: {
@@ -43,6 +44,7 @@ function InputPanel({
   brands: BrandInfo[];
   profiles: ProfileInfo[];
   demos: DemoSample[];
+  aiDemo: boolean;
   onAnalyze(input: {
     html: string;
     brand?: string;
@@ -199,10 +201,17 @@ function InputPanel({
         </div>
         {demos.length > 0 && (
           <div class="demo-samples">
-            <p class="muted">
-              <span class="badge ai">AI demo</span> These synthetic samples are the only emails the
-              AI features will read. Pasted or edited emails are never sent to a model.
-            </p>
+            {aiDemo ? (
+              <p class="muted">
+                <span class="badge ai">AI demo</span> These synthetic samples are the only emails
+                the AI features will read. Pasted or edited emails are never sent to a model.
+              </p>
+            ) : (
+              <p class="muted">
+                Demo samples: made-up emails with typical problems, to try the checks, Auto fixes
+                and the typed fixes.
+              </p>
+            )}
             <div class="row-actions">
               {demos.map((d) => (
                 <button
@@ -338,6 +347,7 @@ export function App({ api }: { api: Api }) {
               brands={brands}
               profiles={profiles}
               demos={demos}
+              aiDemo={health?.aiDemo === true}
               onAnalyze={(i) => void analyze(i)}
               onClear={() => {
                 session.reset();

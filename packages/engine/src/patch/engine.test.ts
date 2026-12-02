@@ -6,6 +6,7 @@ import {
   createPatchState,
   currentToOriginal,
   dismissPatch,
+  enclosingOriginalSpan,
   makePatch,
   originalToCurrent,
   type PatchState,
@@ -232,5 +233,66 @@ describe("offset maps", () => {
     expect(currentToOriginal(s, 6)).toBe(8); // start boundary of the inserted text
     expect(currentToOriginal(s, 7)).toBeNull(); // strictly inside inserted text
     expect(currentToOriginal(s, 5)).toBe(7);
+  });
+});
+
+describe("enclosingOriginalSpan: a span in the current text, back in the original", () => {
+  // original: `<a href="http://x.com/a">go</a>`; the fix rewrites `http://x.com` into `https://www.x.com`
+  const original = '<a href="http://x.com/a">go</a>';
+  const from = original.indexOf("http://x.com");
+  const to = from + "http://x.com".length;
+  const make = () => {
+    const base = createPatchState(
+      original,
+      [],
+      [
+        makePatch(original, {
+          id: "p",
+          findingId: "f",
+          start: from,
+          end: to,
+          replacement: "https://www.x.com",
+          reason: "r",
+          risk: "low",
+          origin: "rule",
+        }),
+      ],
+    );
+    return applyPatches(base, ["p"]).state;
+  };
+
+  it("maps a span that does not touch a replacement exactly as before", () => {
+    const state = make();
+    const goAt = state.current.indexOf(">go<") + 1;
+    const span = enclosingOriginalSpan(state, { start: goAt, end: goAt + 2 });
+    expect(original.slice(span.start, span.end)).toBe("go");
+  });
+
+  it("maps a span that lies inside replaced text to the whole range that was replaced", () => {
+    const state = make();
+    const s = state.current.indexOf("www.x.com");
+    const span = enclosingOriginalSpan(state, { start: s, end: s + 5 });
+    expect(original.slice(span.start, span.end)).toBe("http://x.com");
+  });
+
+  it("maps a span that starts before and ends inside replaced text to a range that covers both", () => {
+    const state = make();
+    const s = state.current.indexOf("href");
+    const e = state.current.indexOf("www.") + 2;
+    const span = enclosingOriginalSpan(state, { start: s, end: e });
+    expect(span.start).toBe(original.indexOf("href"));
+    expect(span.end).toBe(to);
+  });
+
+  it("always returns a valid range inside the original, for every span in the current text", () => {
+    const state = make();
+    for (let a = 0; a <= state.current.length; a++) {
+      for (let b = a; b <= state.current.length; b += 3) {
+        const span = enclosingOriginalSpan(state, { start: a, end: b });
+        expect(span.start).toBeGreaterThanOrEqual(0);
+        expect(span.end).toBeLessThanOrEqual(original.length);
+        expect(span.start).toBeLessThanOrEqual(span.end);
+      }
+    }
   });
 });

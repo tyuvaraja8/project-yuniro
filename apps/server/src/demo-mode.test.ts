@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -421,5 +421,77 @@ describe("the tight AI task: a rundown of the findings only", () => {
     const { ModelsConfigSchema } = await import("@yuniro/engine");
     const raw = JSON.parse(readFileSync(join(repo, "config", "models.demo.json"), "utf8"));
     expect(ModelsConfigSchema.parse(raw).hostedDemo?.tasks).toEqual(["rundown"]);
+  });
+});
+
+describe("the demo samples are available without the AI too", () => {
+  async function plainDemo(extraApp: Record<string, unknown>) {
+    const root = await mkdtemp(join(tmpdir(), "yuniro-plaindemo-"));
+    temps.push(root);
+    await cp(join(repo, "config"), join(root, "config"), { recursive: true });
+    await cp(join(repo, "fixtures", "demo"), join(root, "demo-samples"), { recursive: true });
+    const app = JSON.parse(await readFile(join(root, "config", "app.json"), "utf8"));
+    await writeFile(join(root, "config", "app.json"), JSON.stringify({ ...app, ...extraApp }));
+    const r = await startServer({
+      root,
+      overrides: { server: { port: 0 } },
+      log: (e) => void logs.push(e),
+    });
+    running.push(r);
+    return { r, base: `http://127.0.0.1:${r.port}` };
+  }
+
+  it("offers the samples when the settings name a samples folder, says the AI is off, and never calls a model", async () => {
+    const { seen } = await startFake();
+    const { base } = await plainDemo({ demoSamplesDir: "demo-samples" });
+    const samples = (await (await fetch(base + "/api/demo-samples")).json()) as Array<{
+      id: string;
+      html: string;
+      subject?: string;
+      preheader?: string;
+    }>;
+    expect(samples.map((s) => s.id)).toEqual(["order-update", "spring-sale"]);
+    const health = (await (await fetch(base + "/api/health")).json()) as { aiDemo: boolean };
+    expect(health.aiDemo).toBe(false);
+    const s = samples.find((x) => x.id === "spring-sale")!;
+    const a = await analyse(base, { html: s.html, subject: s.subject!, preheader: s.preheader! });
+    expect(a.stages.llm?.state).toBe("skipped");
+    expect(a.findings.every((f) => f.source === "rule")).toBe(true);
+    expect(seen.count).toBe(0);
+  });
+
+  it("offers none when no folder is named (the shipped settings), and a missing folder is a warning, not a crash", async () => {
+    const none = await plainDemo({});
+    expect(await (await fetch(none.base + "/api/demo-samples")).json()).toEqual([]);
+    logs.length = 0;
+    const missing = await plainDemo({ demoSamplesDir: "not-there" });
+    expect(await (await fetch(missing.base + "/api/demo-samples")).json()).toEqual([]);
+    expect(logs.some((l) => l.event === "warning" && /sample/i.test(String(l.message)))).toBe(true);
+  });
+
+  it("refuses a samples folder that is a path trick", async () => {
+    for (const bad of ["../x", "/abs", "a/../../b", ""]) {
+      const root = await mkdtemp(join(tmpdir(), "yuniro-plaindemo-"));
+      temps.push(root);
+      await cp(join(repo, "config"), join(root, "config"), { recursive: true });
+      const app = JSON.parse(await readFile(join(root, "config", "app.json"), "utf8"));
+      await writeFile(
+        join(root, "config", "app.json"),
+        JSON.stringify({ ...app, demoSamplesDir: bad }),
+      );
+      await expect(
+        startServer({ root, log: () => undefined, overrides: { server: { port: 0 } } }),
+        bad,
+      ).rejects.toThrow(/demoSamplesDir|folder/i);
+    }
+  });
+
+  it("with the AI on, health says so", async () => {
+    const { baseUrl } = await startFake();
+    const r = await go(await demoRoot(baseUrl), true);
+    const health = (await (await fetch(`http://127.0.0.1:${r.port}/api/health`)).json()) as {
+      aiDemo: boolean;
+    };
+    expect(health.aiDemo).toBe(true);
   });
 });

@@ -690,3 +690,182 @@ describe("more warnings take a typed value", () => {
     expect(guidedOffers([f!])).toEqual([]);
   });
 });
+
+describe("on the broken sample with its recorded link results (the real findings, not hand-made ones)", () => {
+  const load = async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) =>
+      readFileSync(new URL(`../../../../fixtures/emails/${f}`, import.meta.url), "utf8");
+    const html = read("broken-sample.html");
+    const links = JSON.parse(read("broken-sample.links.json")) as Parameters<
+      typeof analyze
+    >[0]["links"];
+    return { html, report: analyze({ html, links }) };
+  };
+  const samples: Record<string, string> = {
+    url: "https://www.example.com/replacement",
+    alt: "A product photo",
+    size: "16",
+    linktext: "Shop the spring sale",
+    fallback: "friend",
+    text: "Shop the spring collection",
+  };
+
+  it("every offered link finding (broken, not-www, redirecting, soft 404, suspicious, mismatched) builds a patch for the right link", async () => {
+    const { html, report } = await load();
+    const doc = parse(html, sfmcProfile);
+    const linkRules = new Set([
+      "LINK-001",
+      "LINK-002",
+      "LINK-003",
+      "LINK-005",
+      "LINK-007",
+      "LINK-008",
+      "LINK-009",
+      "LINK-010",
+      "LINK-011",
+    ]);
+    const offers = guidedOffers(report.findings).filter((o) => linkRules.has(o.ruleId));
+    expect(offers.some((o) => o.ruleId === "LINK-009")).toBe(true); // the real sample has a broken link
+    const problems: string[] = [];
+    for (const o of offers) {
+      const f = report.findings.find((x) => x.id === o.findingId)!;
+      const r = buildGuidedPatch(doc, f, samples.url as string);
+      const tag = `${o.ruleId} ${JSON.stringify(f.span)}`;
+      if (!r.ok) {
+        // a refusal is only fine when the link carries personalization code
+        if (!/code/.test(r.message)) problems.push(`${tag}: ${r.message}`);
+      } else if (
+        html.slice(r.patch.start, r.patch.end) !== r.patch.expected ||
+        !r.patch.expected.startsWith("href")
+      ) {
+        problems.push(`${tag}: wrong edit ${JSON.stringify(r.patch.expected)}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("every other offer on the sample also builds or is refused only for code", async () => {
+    const { html, report } = await load();
+    const doc = parse(html, sfmcProfile);
+    for (const o of guidedOffers(report.findings)) {
+      if (o.kind === "subject" || o.kind === "url") continue;
+      const f = report.findings.find((x) => x.id === o.findingId)!;
+      const r = buildGuidedPatch(doc, f, samples[o.kind] as string);
+      if (!r.ok)
+        expect(r.message, `${o.ruleId}`).toMatch(/code|markup|pixels|source|token|plain text/i);
+    }
+  });
+});
+
+describe("after ordinary fixes were applied, the typed fixes still point at the right text", () => {
+  const read = async (f: string) => {
+    const { readFileSync } = await import("node:fs");
+    return readFileSync(new URL(`../../../../fixtures/emails/${f}`, import.meta.url), "utf8");
+  };
+  const samples: Record<string, string> = {
+    url: "https://www.github.com/",
+    alt: "A product photo",
+    size: "16",
+    linktext: "Shop the spring sale",
+    fallback: "friend",
+    text: "Shop the spring collection",
+  };
+
+  it("every offer on the broken sample builds an edit of the ORIGINAL text, applies, and clears its finding", async () => {
+    const html = await read("broken-sample.html");
+    const links = JSON.parse(await read("broken-sample.links.json")) as Parameters<
+      typeof analyze
+    >[0]["links"];
+    const first = analyze({ html, links });
+    const ids = first.state.patches.filter((p) => p.state === "proposed").map((p) => p.id);
+    const applied = applyPatches(first.state, ids);
+    expect(applied.applied.length).toBeGreaterThan(3); // real fixes were made, shifting the text
+    const state = applied.state;
+    const after = analyze({ html, links }, { state });
+    const doc = parse(state.current, sfmcProfile); // findings point into the CURRENT text
+    const stale: string[] = [];
+    let built = 0;
+    for (const o of guidedOffers(after.findings)) {
+      if (o.kind === "subject") continue;
+      const f = after.findings.find((x) => x.id === o.findingId)!;
+      const r = buildGuidedPatch(doc, f, samples[o.kind] as string, state);
+      if (!r.ok) {
+        if (/no longer/.test(r.message)) stale.push(`${o.ruleId} ${r.message}`);
+        continue;
+      }
+      built += 1;
+      // the edit is on the original text: what it expects is really there
+      expect(state.original.slice(r.patch.start, r.patch.end), o.ruleId).toBe(r.patch.expected);
+      if (o.kind === "url") expect(r.patch.expected.startsWith("href"), o.ruleId).toBe(true);
+    }
+    expect(stale).toEqual([]);
+    expect(built).toBeGreaterThan(5);
+  });
+
+  it("a broken link can be replaced by typing after other fixes shifted the text, and the finding goes away", async () => {
+    const html = await read("broken-sample.html");
+    const links = JSON.parse(await read("broken-sample.links.json")) as Parameters<
+      typeof analyze
+    >[0]["links"];
+    const first = analyze({ html, links });
+    const applied = applyPatches(
+      first.state,
+      first.state.patches.filter((p) => p.state === "proposed").map((p) => p.id),
+    );
+    const after = analyze({ html, links }, { state: applied.state });
+    const broken = after.findings.find((f) => f.ruleId === "LINK-009" && f.status === "open");
+    expect(broken).toBeDefined();
+    const doc = parse(applied.state.current, sfmcProfile);
+    const r = buildGuidedPatch(doc, broken!, "https://www.github.com/", applied.state);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const withPatch = { ...applied.state, patches: [...applied.state.patches, r.patch] };
+    const done = applyPatches(withPatch, [r.patch.id]);
+    expect(done.rejected).toEqual([]);
+    expect(done.state.current).toContain('href="https://www.github.com/"');
+    const again = analyze({ html, links }, { state: done.state });
+    expect(again.findings.some((f) => f.id === broken!.id && f.status === "open")).toBe(false);
+  });
+
+  it("a link whose address a fix already rewrote is refused with a plain reason, not pointed at the wrong text", () => {
+    const original = page('<a href="http://example.com/x">Shop</a>');
+    const links = [
+      {
+        url: "https://example.com/x",
+        state: "broken" as const,
+        status: 404,
+        chain: [],
+        domainChanged: false,
+        httpsDowngrade: false,
+      },
+    ];
+    const first = analyze({ html: original, links });
+    const applied = applyPatches(
+      first.state,
+      first.state.patches.filter((p) => p.state === "proposed").map((p) => p.id),
+    );
+    const after = analyze({ html: original, links }, { state: applied.state });
+    const doc = parse(applied.state.current, sfmcProfile);
+    for (const o of guidedOffers(after.findings).filter((x) => x.kind === "url")) {
+      const f = after.findings.find((x) => x.id === o.findingId)!;
+      const r = buildGuidedPatch(doc, f, "https://www.github.com/", applied.state);
+      if (!r.ok) expect(r.message).toMatch(/already changed|no longer/);
+      else expect(applied.state.original.slice(r.patch.start, r.patch.end)).toBe(r.patch.expected);
+    }
+  });
+
+  it("with no applied fixes it behaves exactly as before (the state argument is optional)", () => {
+    const html = page('<a href="">Shop</a>');
+    const f = findingFor(html, "LINK-003");
+    const plain = buildGuidedPatch(parse(html, sfmcProfile), f, "https://www.example.com/x");
+    const first = analyze({ html, links: [] });
+    const withState = buildGuidedPatch(
+      parse(html, sfmcProfile),
+      f,
+      "https://www.example.com/x",
+      first.state,
+    );
+    expect(JSON.stringify(withState)).toBe(JSON.stringify(plain));
+  });
+});

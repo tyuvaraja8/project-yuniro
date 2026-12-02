@@ -2,6 +2,7 @@ import { isVagueLinkText } from "../checks/a11y.js";
 import { stableId } from "../checks/helpers.js";
 import { isApexHost, isPrivateOrInternalHost, parseHttpUrl } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
+import { currentToOriginal, type PatchState } from "../patch/engine.js";
 import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
 
 /**
@@ -234,14 +235,9 @@ const within = (outer: { start: number; end: number }, span: { start: number; en
   outer.start <= span.start && span.end <= outer.end;
 
 /**
- * Turn a typed value into a proposed patch for `finding`, or say plainly why not. `doc` is the parse
- * of the ORIGINAL text, because findings and patches are in original coordinates.
+ * Build the edit in the coordinates of `doc` (the finding's span must be a span of that same text).
  */
-export function buildGuidedPatch(
-  doc: ParsedDocument,
-  finding: Finding,
-  value: string,
-): GuidedResult {
+function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): GuidedResult {
   const kind = guidedKindOf(finding);
   if (kind === undefined) return refuse("This finding can not be fixed by typing a value.");
   if (kind === "subject") {
@@ -347,7 +343,12 @@ export function buildGuidedPatch(
     replacement = escapeText(typed);
     reason = "Use the wording you typed.";
   } else if (kind === "url") {
-    const link = doc.links.find((l) => within(l.href, finding.span));
+    // a finding points at the address itself, or (the "text shows another domain" one) at the whole link
+    const link =
+      doc.links.find((l) => within(l.href, finding.span)) ??
+      doc.links
+        .filter((l) => within(l, finding.span))
+        .sort((a, b) => a.end - a.start - (b.end - b.start))[0];
     if (!link) return refuse("The link this finding pointed at is no longer in the email.");
     start = link.href.start;
     end = link.href.end;
@@ -392,6 +393,51 @@ export function buildGuidedPatch(
       risk: "low",
       origin: "rule",
       state: "proposed",
+    },
+  };
+}
+
+/**
+ * Turn a typed value into a proposed patch for `finding`, or say plainly why not.
+ *
+ * A finding's span is a span of the text it was found in. With no `state` that is the original text and
+ * `doc` is its parse. Once ordinary fixes have been applied, findings point into the CURRENT text:
+ * pass the parse of `state.current` as `doc` and the patch state, and the edit is worked out there and
+ * then moved back to the original text, which is what every patch is written against. An edit that
+ * would cut across text an applied fix already wrote is refused, never guessed.
+ */
+export function buildGuidedPatch(
+  doc: ParsedDocument,
+  finding: Finding,
+  value: string,
+  state?: PatchState,
+): GuidedResult {
+  const built = buildInDoc(doc, finding, value);
+  if (!built.ok || state === undefined || state.applied.length === 0) return built;
+
+  const start = currentToOriginal(state, built.patch.start, "start");
+  const end = currentToOriginal(state, built.patch.end, "end");
+  const touched = (a: { start: number; end: number }): boolean =>
+    start !== null && end !== null && a.start < end && start < a.end;
+  if (
+    start === null ||
+    end === null ||
+    end < start ||
+    state.applied.some((a) => touched(a) || (start === end && start > a.start && start < a.end))
+  ) {
+    return refuse(
+      "That part of the email was already changed by a fix you applied, so it can not be replaced here. Edit the current HTML in your source.",
+    );
+  }
+  const expected = state.original.slice(start, end);
+  return {
+    ok: true,
+    patch: {
+      ...built.patch,
+      id: `g-${stableId("GUIDED", finding.id, start, end, built.patch.replacement)}`,
+      start,
+      end,
+      expected,
     },
   };
 }

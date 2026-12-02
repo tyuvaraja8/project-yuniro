@@ -78,6 +78,8 @@ await copyFile(
 );
 const demo = JSON.parse(await readFile("config/demo.app.json", "utf8"));
 demo.linkCheck.recordedFile = "config/broken-sample.links.json";
+demo.demoSamplesDir = "demo-samples";
+await cp("fixtures/demo", `${out}/demo-samples`, { recursive: true });
 await writeFile(`${out}/config/demo.app.json`, JSON.stringify(demo, null, 2) + "\n");
 
 const pkg = JSON.parse(await readFile("apps/server/package.json", "utf8"));

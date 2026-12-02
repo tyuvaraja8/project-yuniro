@@ -78,6 +78,12 @@ const HooksSchema = z
   })
   .default({});
 
+/** A relative folder under the project root (no leading slash, no `..`), for the demo samples. */
+const RelativeFolder = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$/, "a plain relative folder such as demo-samples")
+  .refine((p) => !p.split("/").includes(".."), { message: "a folder can not climb out with .." });
+
 export const AppConfigSchema = z.object({
   /** File name (no path) of a brand ruleset in config/brands/. */
   brand: z
@@ -89,5 +95,7 @@ export const AppConfigSchema = z.object({
   linkCheck: LinkCheckSchema.default({ mode: "off", acknowledgeEgress: false }),
   storage: StorageSchema.default({ mode: "memory", ttlSeconds: 3600 }),
   hooks: HooksSchema,
+  /** A folder of synthetic demo emails offered on the Analyze page (the demo settings name one). */
+  demoSamplesDir: RelativeFolder.optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

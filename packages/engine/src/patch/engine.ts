@@ -270,3 +270,35 @@ export function currentToOriginal(
   }
   return offset - shift;
 }
+
+/**
+ * A span in the current text, as the smallest span of the ORIGINAL text that covers it. A span that
+ * touches text an applied fix wrote has no exact original position, so its ends are widened to the
+ * edges of the range that fix replaced. The result is always a valid range of the original (never a
+ * current-text offset passed off as an original one).
+ */
+export function enclosingOriginalSpan(
+  state: PatchState,
+  span: { start: number; end: number },
+): { start: number; end: number } {
+  const ordered = [...state.applied].sort((a, b) => a.start - b.start || a.end - b.end);
+  /** The original range of the applied fix whose written text strictly contains this offset. */
+  const writtenAround = (offset: number): { start: number; end: number } | undefined => {
+    let shift = 0;
+    for (const e of ordered) {
+      const curStart = e.start + shift;
+      const curEnd = curStart + e.replacement.length;
+      if (curStart < offset && offset < curEnd) return { start: e.start, end: e.end };
+      shift += e.replacement.length - (e.end - e.start);
+    }
+    return undefined;
+  };
+  const start = currentToOriginal(state, span.start, "start") ?? writtenAround(span.start)?.start;
+  const end = currentToOriginal(state, span.end, "end") ?? writtenAround(span.end)?.end;
+  const safeStart = Math.min(Math.max(start ?? 0, 0), state.original.length);
+  const safeEnd = Math.min(
+    Math.max(end ?? state.original.length, safeStart),
+    state.original.length,
+  );
+  return { start: safeStart, end: safeEnd };
+}
