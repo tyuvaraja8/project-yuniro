@@ -219,7 +219,7 @@ describe("ModelsConfigSchema: the hosted demo's ordered model list", () => {
     expect(parse(cfg({ models: ["x/a:free"], modelTimeoutMs: 999999 })).success).toBe(false);
   });
 
-  it("the shipped demo config lists the three nemotron models in the owner's order", () => {
+  it("the shipped demo config lists the four nemotron models in the owner's order", () => {
     const raw = JSON.parse(
       readFileSync(new URL("../../../../config/models.demo.json", import.meta.url), "utf8"),
     );
@@ -227,6 +227,7 @@ describe("ModelsConfigSchema: the hosted demo's ordered model list", () => {
       "nvidia/nemotron-3-ultra-550b-a55b:free",
       "nvidia/nemotron-3.5-super-vl:free",
       "nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     ]);
   });
 });
