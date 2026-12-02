@@ -4,7 +4,13 @@ import { applyPatches } from "../patch/engine.js";
 import { parse } from "../parser/parse.js";
 import { sfmcProfile } from "../profiles/sfmc.js";
 import type { Finding } from "../schema/index.js";
-import { buildGuidedPatch, guidedOffers, GUIDED_RULES, validateSubject } from "./guided.js";
+import {
+  buildGuidedPatch,
+  guidedKindOf,
+  guidedOffers,
+  GUIDED_RULES,
+  validateSubject,
+} from "./guided.js";
 
 const page = (body: string): string =>
   `<!DOCTYPE html><html lang="en"><head><title>t</title></head><body>${body}<p><a href="%%unsub_center_url%%">Unsubscribe</a> 1 Sample Street, Springfield 12345</p></body></html>`;
@@ -23,6 +29,10 @@ describe("which findings can be fixed with a value", () => {
   it("covers empty, placeholder and staging links, and missing or file-name alt text", () => {
     expect(Object.keys(GUIDED_RULES).sort()).toEqual([
       "A11Y-002",
+      "A11Y-003",
+      "CMP-001",
+      "CMP-002",
+      "CONS-002",
       "IMG-001",
       "IMG-002",
       "LINK-001",
@@ -34,8 +44,11 @@ describe("which findings can be fixed with a value", () => {
       "LINK-009",
       "LINK-010",
       "LINK-011",
+      "PRE-001",
+      "SPAM-001",
       "SUBJ-001",
       "SUBJ-002",
+      "SUBJ-003",
       "TOK-001",
       "TXT-001",
     ]);
@@ -250,6 +263,10 @@ describe("on the broken sample", () => {
         linktext: "Shop the spring sale",
         fallback: "friend",
         text: "Shop the spring collection",
+        color: "#222222",
+        heading: "2",
+        address: "100 Sample Street, Springfield, ST 12345",
+        unsubscribe: "https://www.example.com/unsubscribe",
       };
       const value = samples[o.kind] as string;
       const r = buildGuidedPatch(doc, f, value);
@@ -603,10 +620,12 @@ describe("small text: type a bigger size", () => {
   );
   const small = () => findingFor(html, "A11Y-005");
 
-  it("is offered for a font-size finding only, not for a contrast finding", () => {
+  it("a font-size finding asks for a size and a contrast finding asks for a color", () => {
     expect(guidedOffers([small()])[0]).toMatchObject({ kind: "size", ruleId: "A11Y-005" });
     const contrast = { ...small(), evidence: { kind: "contrast" } };
-    expect(guidedOffers([contrast])).toEqual([]);
+    expect(guidedOffers([contrast])[0]).toMatchObject({ kind: "color", ruleId: "A11Y-005" });
+    const unknown = { ...small(), evidence: { kind: "something-else" } };
+    expect(guidedOffers([unknown])).toEqual([]);
   });
 
   it("changes only the number in that one declaration", () => {
@@ -683,11 +702,11 @@ describe("more warnings take a typed value", () => {
     expect(fixed).toContain("Hello, Spring savings are here and welcome.");
   });
 
-  it("offers no text form for a placeholder found in the subject or preheader (not part of the HTML)", () => {
+  it("a placeholder found in the subject gets the subject form, not a text edit of the HTML", () => {
     const report = analyze({ html: page("<p>Hi</p>"), subject: "Event date TBD", links: [] });
     const f = report.findings.find((x) => x.ruleId === "TXT-001");
     expect(f).toBeDefined();
-    expect(guidedOffers([f!])).toEqual([]);
+    expect(guidedOffers([f!])[0]).toMatchObject({ kind: "subject", ruleId: "TXT-001" });
   });
 });
 
@@ -709,6 +728,10 @@ describe("on the broken sample with its recorded link results (the real findings
     linktext: "Shop the spring sale",
     fallback: "friend",
     text: "Shop the spring collection",
+    color: "#222222",
+    heading: "2",
+    address: "100 Sample Street, Springfield, ST 12345",
+    unsubscribe: "https://www.example.com/unsubscribe",
   };
 
   it("every offered link finding (broken, not-www, redirecting, soft 404, suspicious, mismatched) builds a patch for the right link", async () => {
@@ -770,6 +793,10 @@ describe("after ordinary fixes were applied, the typed fixes still point at the 
     linktext: "Shop the spring sale",
     fallback: "friend",
     text: "Shop the spring collection",
+    color: "#222222",
+    heading: "2",
+    address: "100 Sample Street, Springfield, ST 12345",
+    unsubscribe: "https://www.example.com/unsubscribe",
   };
 
   it("every offer on the broken sample builds an edit of the ORIGINAL text, applies, and clears its finding", async () => {

@@ -49,6 +49,11 @@ const ADDRESS_PATTERNS: RegExp[] = [
   /[\p{L}.-]{2,40}(?:straße|strasse)\s+\d{1,4}\b/iu, // German streets
 ];
 
+/** Does this text read as a postal address (a ZIP or postcode, a street line, a PO box)? */
+export function looksLikeAddress(text: string): boolean {
+  return ADDRESS_PATTERNS.some((p) => p.test(text));
+}
+
 export const addressCheck: Check = {
   name: "address",
   run(ctx) {

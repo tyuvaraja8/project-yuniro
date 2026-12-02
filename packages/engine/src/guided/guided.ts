@@ -1,8 +1,12 @@
 import { isVagueLinkText } from "../checks/a11y.js";
+import { contrastRatio, parseColor } from "../checks/color.js";
+import { looksLikeAddress } from "../checks/compliance.js";
 import { stableId } from "../checks/helpers.js";
 import { isApexHost, isPrivateOrInternalHost, parseHttpUrl } from "../checks/url.js";
 import type { ParsedDocument } from "../parser/parse.js";
 import { currentToOriginal, type PatchState } from "../patch/engine.js";
+import { sfmcProfile } from "../profiles/sfmc.js";
+import type { PlatformProfile } from "../profiles/types.js";
 import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
 
 /**
@@ -15,7 +19,19 @@ import type { Finding, GuidedOfferShape, Patch } from "../schema/index.js";
  * Pure: nothing here reads the clock, the network or the file system.
  */
 
-export type GuidedKind = "url" | "alt" | "subject" | "fallback" | "text" | "linktext" | "size";
+export type GuidedKind =
+  | "url"
+  | "alt"
+  | "subject"
+  | "preheader"
+  | "fallback"
+  | "text"
+  | "linktext"
+  | "size"
+  | "color"
+  | "heading"
+  | "address"
+  | "unsubscribe";
 
 /** The rules that can be fixed with a typed value, and what kind of value each takes. */
 export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
@@ -29,7 +45,14 @@ export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
   "LINK-010": "url",
   "LINK-011": "url",
   "TXT-001": "text",
+  "SPAM-001": "text",
+  "CONS-002": "text",
   "A11Y-002": "linktext",
+  "A11Y-003": "heading",
+  "CMP-001": "unsubscribe",
+  "CMP-002": "address",
+  "PRE-001": "preheader",
+  "SUBJ-003": "subject",
   "IMG-001": "alt",
   "IMG-002": "alt",
   "SUBJ-001": "subject",
@@ -41,10 +64,35 @@ export const GUIDED_RULES: Readonly<Record<string, GuidedKind>> = {
  * What a finding takes: a rule finding by its rule, an AI finding always plain wording (the person
  * writes the replacement; the AI never proposes or applies anything).
  */
+/** Rules that can also be found in the subject, the preheader or an image's alt text. */
+const FIELD_RULES = new Set([
+  "SUBJ-001",
+  "SUBJ-002",
+  "SUBJ-003",
+  "PRE-001",
+  "TXT-001",
+  "SPAM-001",
+  "CONS-001",
+  "CONS-002",
+]);
+
 export const guidedKindOf = (f: Finding): GuidedKind | undefined => {
   if (f.source === "llm") return f.span.end > f.span.start ? "text" : undefined;
-  // small text and low contrast share a rule; only a font size can be fixed by typing a number
-  if (f.ruleId === "A11Y-005") return f.evidence?.kind === "font-size" ? "size" : undefined;
+  // small text and low contrast share a rule: a number fixes the first, a color the second
+  if (f.ruleId === "A11Y-005") {
+    return f.evidence?.kind === "font-size"
+      ? "size"
+      : f.evidence?.kind === "contrast"
+        ? "color"
+        : undefined;
+  }
+  // a finding about the subject or preheader (whichever rule found it) is fixed in that field's form
+  const field = f.evidence?.field;
+  if (FIELD_RULES.has(f.ruleId)) {
+    if (field === "subject") return "subject";
+    if (field === "preheader") return "preheader";
+    if (field === "alt" && f.ruleId === "TXT-001") return "alt";
+  }
   const kind = GUIDED_RULES[f.ruleId];
   // wording in the page needs a real span; a placeholder in the subject or preheader has none
   if (kind === "text" && f.span.end <= f.span.start) return undefined;
@@ -65,6 +113,26 @@ const COPY: Record<GuidedKind, { label: string; hint: string }> = {
   subject: {
     label: "New subject line",
     hint: "Shorter subjects get read: about 50 characters is a good target",
+  },
+  preheader: {
+    label: "New preheader",
+    hint: "The preview line after the subject. About 40 to 100 characters, and it should add something new",
+  },
+  color: {
+    label: "Text color",
+    hint: "A hex color such as #222222. It must be dark enough to read on the background",
+  },
+  heading: {
+    label: "Heading level (1 to 6)",
+    hint: "Use the level right after the heading above it, so no level is skipped",
+  },
+  address: {
+    label: "Your postal address",
+    hint: "One line, for example 100 Sample Street, Springfield, ST 12345. It is added as a paragraph at the end of the email",
+  },
+  unsubscribe: {
+    label: "Unsubscribe address",
+    hint: "https://www... or the platform's own unsubscribe string. It is added as a link at the end of the email",
   },
   fallback: {
     label: "Text to show when this value is empty",
@@ -167,17 +235,22 @@ function checkAlt(value: string): string | undefined {
   return undefined;
 }
 
-/** A new subject: one plain line the person typed. Returns the reason it can not be used, if any. */
-export function validateSubject(value: string): string | undefined {
+/** A new subject or preheader: one plain line the person typed. Returns why it can not be used, if any. */
+export function validateLine(value: string, what = "line"): string | undefined {
   const v = value.trim();
-  if (v === "") return "Type the new subject line.";
-  if (v.length > 300) return "That subject is too long (the limit is 300 characters).";
-  if (hasControl(v)) return "The subject must be one line of plain text.";
+  if (v === "") return `Type the new ${what}.`;
+  if (v.length > 300) return `That ${what} is too long (the limit is 300 characters).`;
+  if (hasControl(v)) return `The ${what} must be one line of plain text.`;
   if (hasInvisible(v, true))
-    return "The subject can not contain invisible or direction-changing characters.";
+    return `The ${what} can not contain invisible or direction-changing characters.`;
   if (v.includes("%%")) return "Personalization code (%%) is not accepted here; type plain text.";
   return undefined;
 }
+
+export const validateSubject = (value: string): string | undefined =>
+  validateLine(value, "subject");
+export const validatePreheader = (value: string): string | undefined =>
+  validateLine(value, "preheader");
 
 const escapeAttr = (v: string): string => v.replace(/&/g, "&amp;");
 const escapeText = (v: string): string =>
@@ -220,6 +293,41 @@ function checkSize(value: string): string | undefined {
   return undefined;
 }
 
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+/** A text color: a plain hex value, nothing that could carry other styles. */
+function checkColor(value: string): string | undefined {
+  if (!HEX_COLOR.test(value)) return "Type a hex color such as #222222 (a # and 3 or 6 digits).";
+  return undefined;
+}
+
+/** A postal address: one plain line that reads like one, with no markup. */
+function checkAddress(value: string): string | undefined {
+  if (value === "") return "Type your postal address.";
+  if (value.length > 200) return "Keep the address to 200 characters or fewer.";
+  if (hasControl(value)) return "The address must be one line.";
+  if (/[<>]/.test(value)) return "The address can not contain angle brackets.";
+  if (value.includes("%%")) return "The address can not contain personalization code (%%).";
+  if (hasInvisible(value, true))
+    return "The address can not contain invisible or direction-changing characters.";
+  if (!looksLikeAddress(value)) {
+    return "That does not read like a postal address. Include a street line and a ZIP or postcode, for example 100 Sample Street, Springfield, ST 12345.";
+  }
+  return undefined;
+}
+
+/** The unsubscribe target: an https address, or this platform's own unsubscribe string. */
+function checkUnsubscribe(value: string, profile: PlatformProfile): string | undefined {
+  if (value === "") return "Type the address people should go to to unsubscribe.";
+  const token = /^%%([A-Za-z0-9_]+)%%$/.exec(value);
+  if (value.startsWith("%%")) {
+    const name = token?.[1]?.toLowerCase();
+    if (name && name.includes("unsub") && profile.systemStrings.includes(name)) return undefined;
+    return "Only this platform's own unsubscribe string is accepted in place of a web address.";
+  }
+  return checkUrl(value);
+}
+
 /** Replacement wording for text an AI flagged: plain words, one line, no code. */
 function checkText(value: string): string | undefined {
   if (value === "") return "Type the wording that should replace the highlighted text.";
@@ -237,13 +345,18 @@ const within = (outer: { start: number; end: number }, span: { start: number; en
 /**
  * Build the edit in the coordinates of `doc` (the finding's span must be a span of that same text).
  */
-function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): GuidedResult {
+function buildInDoc(
+  doc: ParsedDocument,
+  finding: Finding,
+  value: string,
+  profile: PlatformProfile,
+): GuidedResult {
   const kind = guidedKindOf(finding);
   if (kind === undefined) return refuse("This finding can not be fixed by typing a value.");
-  if (kind === "subject") {
-    return refuse("The subject line is not part of the HTML. Use the subject form to change it.");
+  if (kind === "subject" || kind === "preheader") {
+    return refuse(`The ${kind} is not part of the HTML. Use the ${kind} form to change it.`);
   }
-  const typed = value.trim();
+  const typed = (typeof value === "string" ? value : "").trim();
   const problem =
     kind === "url"
       ? checkUrl(typed)
@@ -255,7 +368,17 @@ function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): Guide
             ? checkLinkText(typed)
             : kind === "size"
               ? checkSize(typed)
-              : checkText(typed);
+              : kind === "color"
+                ? checkColor(typed)
+                : kind === "heading"
+                  ? /^[1-6]$/.test(typed)
+                    ? undefined
+                    : "Type a heading level from 1 to 6."
+                  : kind === "address"
+                    ? checkAddress(typed)
+                    : kind === "unsubscribe"
+                      ? checkUnsubscribe(typed, profile)
+                      : checkText(typed);
   if (problem !== undefined) return refuse(problem);
 
   let start: number;
@@ -263,6 +386,7 @@ function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): Guide
   let replacement: string;
   let reason: string;
   let targetsRegion = false;
+  let allowsSystemString: string | undefined;
 
   if (kind === "fallback") {
     // the one edit allowed to replace protected text: exactly one `%%Name%%` token, by itself
@@ -314,6 +438,94 @@ function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): Guide
     end = start + (m[2] as string).length + 2;
     replacement = `${typed}px`;
     reason = `Make this text ${typed}px.`;
+  } else if (kind === "color") {
+    const tag = doc.tags.find((t) => t.start === finding.span.start && t.end === finding.span.end);
+    const style = tag?.attrs.find((a) => a.name === "style" && a.value !== null);
+    // the text color is the `color:` declaration itself, not background-color or border-color
+    const m = style ? /(^|;)(\s*)color(\s*:\s*)([^;!]*)/i.exec(style.value as string) : null;
+    const old = m?.[4]?.trim() ?? "";
+    if (!style || !m || old === "") {
+      return refuse(
+        "The text color is not set in this element's own style (it may come from a font tag, a class or a style block), so edit it in your source.",
+      );
+    }
+    // it must really be readable on the background the check measured against
+    const bg =
+      typeof finding.evidence?.background === "string"
+        ? parseColor(finding.evidence.background)
+        : null;
+    const required =
+      typeof finding.evidence?.required === "number" ? finding.evidence.required : null;
+    const wanted = parseColor(typed);
+    if (bg && bg.a === 1 && wanted && required !== null) {
+      const ratio = contrastRatio(wanted, bg);
+      if (ratio < required) {
+        return refuse(
+          `That color has a contrast of ${(Math.floor(ratio * 10) / 10).toFixed(1)}:1 on ${finding.evidence?.background as string}; it needs at least ${required}:1 to be easy to read.`,
+        );
+      }
+    }
+    const lead = (m[4] as string).length - (m[4] as string).trimStart().length;
+    start =
+      style.valueStart +
+      m.index +
+      (m[1] as string).length +
+      (m[2] as string).length +
+      "color".length +
+      (m[3] as string).length +
+      lead;
+    end = start + old.length;
+    replacement = typed;
+    reason = `Make the text color ${typed}.`;
+  } else if (kind === "heading") {
+    const at = doc.headings.findIndex((h) => h.tag.start === finding.span.start);
+    const h = at >= 0 ? doc.headings[at] : undefined;
+    if (!h || h.tag.closeStart === undefined) {
+      return refuse(
+        "The heading this finding pointed at is no longer in the email, or has no closing tag.",
+      );
+    }
+    const level = Number(typed);
+    const prev = at > 0 ? (doc.headings[at - 1] as { level: number }).level : undefined;
+    if (level === h.level) return refuse("The heading already has that level.");
+    if (prev !== undefined && level > prev + 1) {
+      return refuse(`Use level ${prev + 1} or lower: the heading above it is level ${prev}.`);
+    }
+    const name = h.tag.name;
+    const openAt = h.tag.start + 1;
+    const closeAt = h.tag.closeStart + 2;
+    if (
+      doc.html.slice(openAt, openAt + name.length).toLowerCase() !== name ||
+      doc.html.slice(closeAt, closeAt + name.length).toLowerCase() !== name
+    ) {
+      return refuse("This heading's tags could not be read safely.");
+    }
+    start = openAt;
+    end = closeAt + name.length;
+    replacement = `h${level}${doc.html.slice(openAt + name.length, closeAt)}h${level}`;
+    reason = `Make this a level ${level} heading.`;
+  } else if (kind === "address" || kind === "unsubscribe") {
+    // added as a paragraph just before the end of the body
+    const closing = doc.html.toLowerCase().lastIndexOf("</body");
+    if (closing < 0) {
+      return refuse(
+        "This email has no closing body tag to add the footer before. Add it in your source.",
+      );
+    }
+    if (doc.comments.some((c) => closing >= c.start && closing < c.end)) {
+      return refuse("The end of the email is inside a comment, so nothing can be added there.");
+    }
+    start = closing;
+    end = closing;
+    if (kind === "address") {
+      replacement = `<p>${escapeText(typed)}</p>`;
+      reason = "Add your postal address to the footer.";
+    } else {
+      replacement = `<p><a href="${escapeAttr(typed)}">Unsubscribe</a></p>`;
+      reason = "Add an unsubscribe link to the footer.";
+      const named = /^%%([A-Za-z0-9_]+)%%$/.exec(typed)?.[1]?.toLowerCase();
+      if (named) allowsSystemString = named;
+    }
   } else if (kind === "text") {
     const block = doc.textBlocks.find((b) => within(b, finding.span));
     if (!block || finding.span.end <= finding.span.start || finding.span.end > doc.html.length) {
@@ -393,6 +605,7 @@ function buildInDoc(doc: ParsedDocument, finding: Finding, value: string): Guide
       risk: "low",
       origin: "rule",
       state: "proposed",
+      ...(allowsSystemString ? { allowsSystemString } : {}),
     },
   };
 }
@@ -411,8 +624,9 @@ export function buildGuidedPatch(
   finding: Finding,
   value: string,
   state?: PatchState,
+  profile: PlatformProfile = sfmcProfile,
 ): GuidedResult {
-  const built = buildInDoc(doc, finding, value);
+  const built = buildInDoc(doc, finding, value, profile);
   if (!built.ok || state === undefined || state.applied.length === 0) return built;
 
   const start = currentToOriginal(state, built.patch.start, "start");

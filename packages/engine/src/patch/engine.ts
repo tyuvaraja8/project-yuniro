@@ -175,7 +175,10 @@ export function applyPatches(state: PatchState, ids: readonly string[]): ApplyRe
     }
     // Replacement text may not create or alter protected syntax, except in a fix that targets a
     // whole region (a dedicated, tested fix such as adding a token fallback).
-    if (PROTECTED_SYNTAX.test(p.replacement) && !targetsRegion(p, state.regions)) {
+    const replacement = p.allowsSystemString
+      ? p.replacement.split(`%%${p.allowsSystemString}%%`).join("")
+      : p.replacement;
+    if (PROTECTED_SYNTAX.test(replacement) && !targetsRegion(p, state.regions)) {
       rejected.push({ patchId: id, reason: "protected-syntax" });
       continue;
     }

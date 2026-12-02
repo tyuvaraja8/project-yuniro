@@ -296,3 +296,49 @@ describe("enclosingOriginalSpan: a span in the current text, back in the origina
     }
   });
 });
+
+describe("a patch may introduce ONE named platform system string, and nothing else protected", () => {
+  const original = "<html><body><p>Hi</p></body></html>";
+  const at = original.indexOf("</body>");
+  const insert = (replacement: string, allowsSystemString?: string) =>
+    makePatch(original, {
+      id: "p1",
+      findingId: "f",
+      start: at,
+      end: at,
+      replacement,
+      reason: "r",
+      risk: "low",
+      origin: "rule",
+      ...(allowsSystemString ? { allowsSystemString } : {}),
+    });
+  const apply = (p: ReturnType<typeof insert>) =>
+    applyPatches(createPatchState(original, [], [p]), ["p1"]);
+
+  it("applies an insertion that carries exactly the string it names", () => {
+    const out = apply(
+      insert('<p><a href="%%unsub_center_url%%">Unsubscribe</a></p>', "unsub_center_url"),
+    );
+    expect(out.rejected).toEqual([]);
+    expect(out.state.current).toContain('<a href="%%unsub_center_url%%">Unsubscribe</a>');
+  });
+
+  it("still refuses the same text when the patch does not name it", () => {
+    expect(apply(insert('<a href="%%unsub_center_url%%">x</a>')).rejected[0]?.reason).toBe(
+      "protected-syntax",
+    );
+  });
+
+  it("refuses any other protected syntax next to the allowed string", () => {
+    for (const extra of ["%%other%%", "%%[ SET @a = 1 ]%%", "%%=Now()=%%", "<!--[if mso]>"]) {
+      const out = apply(insert(`<a href="%%unsub_center_url%%">x</a>${extra}`, "unsub_center_url"));
+      expect(out.rejected[0]?.reason, extra).toBe("protected-syntax");
+    }
+  });
+
+  it("refuses a patch that names one string but carries a different one", () => {
+    expect(
+      apply(insert('<a href="%%view_email_url%%">x</a>', "unsub_center_url")).rejected[0]?.reason,
+    ).toBe("protected-syntax");
+  });
+});

@@ -129,6 +129,8 @@ export const BrandConfigSchema = z.object({
       addressRequired: z.boolean(),
       /** Text that counts as a physical address when it appears in the visible copy. */
       addressPhrases: phrases,
+      /** The address to suggest when an email has none (one plain line). */
+      postalAddress: z.string().trim().min(1).max(200).optional(),
     })
     .default({ addressRequired: true, addressPhrases: [] }),
   accessibility: AccessibilitySchema,
